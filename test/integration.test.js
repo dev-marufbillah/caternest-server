@@ -53,6 +53,8 @@ test('auth, catalog, ownership and booking invariants', async () => {
     const category=await db.collection('categories').insertOne({name:'Birthday',deleted:false});
     const pkg=await api.post('/api/packages').set('Authorization',`Bearer ${managerToken}`).send({name:'Celebration Feast',description:'A carefully prepared birthday meal.',categoryId:String(category.insertedId),pricePerPerson:500,minGuests:20,images:[],menuItems:[{name:'Rice',description:'Steamed rice',category:'Main'}]});
     assert.equal(pkg.status,201,JSON.stringify(pkg.body));
+    await db.collection('packages').updateOne({_id:new ObjectId(pkg.body.data._id)},{$set:{imageIllustrative:true}});
+    const photoEdit=await api.patch(`/api/packages/${pkg.body.data._id}`).set('Authorization',`Bearer ${managerToken}`).send({images:['https://example.com/actual-photo.jpg']});assert.equal(photoEdit.status,200);assert.equal(photoEdit.body.data.imageIllustrative,undefined);
     const list=await api.get('/api/packages?search=Celebration&category=Birthday&minPrice=400&sort=price-asc');
     assert.equal(list.body.total,1);
     const makeBooking=()=>api.post('/api/bookings').set('Authorization',`Bearer ${customerToken}`).send({packageId:String(pkg.body.data._id),eventType:'Birthday',eventDate:new Date(Date.now()+86400000).toISOString(),location:'Dhaka',guestCount:80,total:1});
