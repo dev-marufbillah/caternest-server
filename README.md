@@ -1,5 +1,15 @@
 # CaterNest server
 
-Initial Express and TypeScript API foundation. This is not a production-ready backend: database, authentication, booking, payment and AI routes remain to be built.
+TypeScript/Express API for the CaterNest catering management platform. This project is in development and is not ready for production or payments.
 
-Copy `.env.example` to `.env`, run `npm install` and `npm run dev`. `GET /api/health` is the only implemented endpoint.
+## Setup
+
+Use Node.js 20.9+ and MongoDB 4.2+. Copy `.env.example` to `.env` and configure a MongoDB connection, a random Better Auth secret of at least 32 characters, the API URL, and the exact client origin. Supply Google OAuth credentials and the Gemini key only if those integrations are configured. Run `npm install` then `npm run dev`.
+
+To seed test data, set the six `SEED_*` account variables in `.env`, then run `npm run seed`. The script creates an admin, two managers, categories and packages; it does not update existing passwords. Never run a seed with unintended production credentials. Seed data is illustrative, without photographs or payment records.
+
+`npm test` runs integration tests against an ephemeral MongoDB server; its first run downloads a MongoDB binary. `npm run typecheck` and `npm run build` perform additional checks.
+
+## Current security boundary
+
+Role changes are admin-only; JWT verification uses Better Auth JWKS and loads the current role from the database. Booking totals and state transitions are enforced server-side. Reviews require a paid completed booking. Payment endpoints are not implemented yet, so bookings cannot currently be marked paid through the application. Google OAuth, production cookie/CORS behavior, Gemini, and payment workflows require live end-to-end verification.
