@@ -20,7 +20,7 @@ app.all('/api/auth/{*any}', toNodeHandler(auth));
 app.use(express.json({ limit: '64kb' }));
 app.use('/api/payments', express.urlencoded({extended:false,limit:'16kb'}));
 app.use('/api', rateLimit({windowMs: 15 * 60 * 1000, limit: 300, standardHeaders: 'draft-7', legacyHeaders: false}));
-app.get('/api/health', (_req, res) => res.json({ ok: true, service: 'CaterNest API' }));
+app.get(['/api/health', '/health'], (_req, res) => res.json({ ok: true, service: 'CaterNest API' }));
 app.use('/api/payments', payments);
 app.use('/api', catalog);
 app.use('/api/bookings', bookings);
