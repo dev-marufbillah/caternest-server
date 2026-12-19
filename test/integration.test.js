@@ -58,10 +58,17 @@ test('auth, catalog, ownership and booking invariants', async () => {
     const makeBooking=()=>api.post('/api/bookings').set('Authorization',`Bearer ${customerToken}`).send({packageId:String(pkg.body.data._id),eventType:'Birthday',eventDate:new Date(Date.now()+86400000).toISOString(),location:'Dhaka',guestCount:80,total:1});
     const booking=await makeBooking(); assert.equal(booking.status,201,JSON.stringify(booking.body)); assert.equal(booking.body.data.total,40000);
     const bookingId=booking.body.data._id;
+    const shortReport=await api.post(`/api/bookings/${bookingId}/report`).set('Authorization',`Bearer ${customerToken}`).send({message:'short'});assert.equal(shortReport.status,400);
+    const report=await api.post(`/api/bookings/${bookingId}/report`).set('Authorization',`Bearer ${customerToken}`).send({message:'Please check the delivery arrangements.'});assert.equal(report.status,200);
+    const nonAdminFlag=await api.patch(`/api/dashboard/admin/bookings/${bookingId}/flag`).set('Authorization',`Bearer ${customerToken}`).send({flagged:true,note:'Review'});assert.equal(nonAdminFlag.status,403);
     const earlyPay=await api.post('/api/payments/checkout').set('Authorization',`Bearer ${customerToken}`).send({bookingId,phone:'01712345678'});assert.equal(earlyPay.status,409);
     const notOwner=await api.post('/api/payments/checkout').set('Authorization',`Bearer ${managerToken}`).send({bookingId,phone:'01712345678'});assert.equal(notOwner.status,403);
     const outsider=await signup('outsider@example.com','admin');
     const outsiderToken=(await api.get('/api/auth/token').set('Cookie',outsider.headers['set-cookie'])).body.token;
+    const outsiderReport=await api.post(`/api/bookings/${bookingId}/report`).set('Authorization',`Bearer ${outsiderToken}`).send({message:'This should not be allowed.'});assert.equal(outsiderReport.status,404);
+    const flag=await api.patch(`/api/dashboard/admin/bookings/${bookingId}/flag`).set('Authorization',`Bearer ${adminToken}`).send({flagged:true,note:'Needs manual review'});assert.equal(flag.status,200);assert.equal(flag.body.data.reviewFlag.note,'Needs manual review');
+    const managerView=await api.get(`/api/bookings/${bookingId}`).set('Authorization',`Bearer ${managerToken}`);assert.equal(managerView.body.data.reportedIssue,undefined);assert.equal(managerView.body.data.reviewFlag,undefined);
+    const unflag=await api.patch(`/api/dashboard/admin/bookings/${bookingId}/flag`).set('Authorization',`Bearer ${adminToken}`).send({flagged:false});assert.equal(unflag.status,200);assert.equal(unflag.body.data.reviewFlag,null);
     const forbidden=await api.get(`/api/bookings/${bookingId}`).set('Authorization',`Bearer ${outsiderToken}`); assert.equal(forbidden.status,404);
     const profileRole=await api.patch('/api/dashboard/profile').set('Authorization',`Bearer ${customerToken}`).send({name:'New Name',role:'admin'});assert.equal(profileRole.status,400);const profileBusiness=await api.patch('/api/dashboard/profile').set('Authorization',`Bearer ${customerToken}`).send({businessName:'Not a manager'});assert.equal(profileBusiness.status,403);
     const roleChange=await api.patch(`/api/dashboard/admin/users/${managerId}`).set('Authorization',`Bearer ${customerToken}`).send({role:'admin'}); assert.equal(roleChange.status,403);
