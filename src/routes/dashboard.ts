@@ -2,19 +2,26 @@ import {Router} from 'express';import {ObjectId} from 'mongodb';import {z} from 
 export const dashboard=Router();
 dashboard.use(verifyJWT);
 dashboard.get('/manager/packages',requireRole('manager'),async(req,res)=>{const data=await db.collection('packages').find({managerId:req.principal!.id,deleted:{$ne:true}}).sort({createdAt:-1}).toArray();res.json({data});});
-dashboard.get('/stats',async(req,res)=>{const p=req.principal!;const filter=p.role==='customer'?{customerId:p.id}:p.role==='manager'?{managerId:p.id}:{};const now=new Date();const monthStart=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),1));const prevMonthStart=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()-1,1));const packageFilter={deleted:{$ne:true},...(p.role==='manager'?{managerId:p.id}:{})};const [statuses,popular,monthly,awaiting,totalPackages,customers,managers,currentBookings,previousBookings,currentPackages,previousPackages]=await Promise.all([
- db.collection('bookings').aggregate([{$match:filter},{$group:{_id:'$status',count:{$sum:1}}},{$sort:{count:-1}}]).toArray(),
- db.collection('bookings').aggregate([{$match:filter},{$group:{_id:'$packageId',name:{$first:'$packageSnapshot.name'},count:{$sum:1}}},{$sort:{count:-1}},{$limit:8}]).toArray(),
- db.collection('transactions').aggregate([{$match:{...filter,status:'Paid'}},{$group:{_id:{$dateToString:{format:'%Y-%m',date:'$paidAt'}},revenue:{$sum:'$amount'}}},{$sort:{_id:-1}},{$limit:24},{$sort:{_id:1}}]).toArray(),
- db.collection('bookings').aggregate([{$match:{...filter,status:'Completed',paymentStatus:{$ne:'Paid'}}},{$group:{_id:null,count:{$sum:1},amount:{$sum:'$total'}}}]).toArray(),
- db.collection('packages').countDocuments(packageFilter),
- p.role==='admin'?db.collection('user').countDocuments({role:'customer'}):Promise.resolve(0),
- p.role==='admin'?db.collection('user').countDocuments({role:'manager'}):Promise.resolve(0),
- db.collection('bookings').countDocuments({...filter,createdAt:{$gte:monthStart,$lte:now}}),
- db.collection('bookings').countDocuments({...filter,createdAt:{$gte:prevMonthStart,$lt:monthStart}}),
- db.collection('packages').countDocuments({...packageFilter,createdAt:{$gte:monthStart,$lte:now}}),
- db.collection('packages').countDocuments({...packageFilter,createdAt:{$gte:prevMonthStart,$lt:monthStart}}),
-]);res.json({data:{statuses,popular,monthly,awaiting:awaiting[0]||{count:0,amount:0},totalPackages,customers,managers,trends:{bookings:{current:currentBookings,previous:previousBookings},packages:{current:currentPackages,previous:previousPackages}}}});});
+dashboard.get('/stats',async(req,res)=>{
+ const p=req.principal!;const filter=p.role==='customer'?{customerId:p.id}:p.role==='manager'?{managerId:p.id}:{};
+ const now=new Date();const monthStart=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),1));const prevMonthStart=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()-1,1));const packageFilter={deleted:{$ne:true},...(p.role==='manager'?{managerId:p.id}:{})};
+ // The previous implementation ran eleven separate collection operations. The
+ // facets share the same role-scoped match and reduce database round trips.
+ const [bookingRows,monthly,packageRows,userRows]=await Promise.all([
+  db.collection('bookings').aggregate([{$match:filter},{$facet:{
+   statuses:[{$group:{_id:'$status',count:{$sum:1}}},{$sort:{count:-1}}],
+   popular:[{$group:{_id:'$packageId',name:{$first:'$packageSnapshot.name'},count:{$sum:1}}},{$sort:{count:-1}},{$limit:8}],
+   awaiting:[{$match:{status:'Completed',paymentStatus:{$ne:'Paid'}}},{$group:{_id:null,count:{$sum:1},amount:{$sum:'$total'}}}],
+   current:[{$match:{createdAt:{$gte:monthStart,$lte:now}}},{$count:'count'}],
+   previous:[{$match:{createdAt:{$gte:prevMonthStart,$lt:monthStart}}},{$count:'count'}],
+  }}]).toArray(),
+  db.collection('transactions').aggregate([{$match:{...filter,status:'Paid'}},{$group:{_id:{$dateToString:{format:'%Y-%m',date:'$paidAt'}},revenue:{$sum:'$amount'}}},{$sort:{_id:-1}},{$limit:24},{$sort:{_id:1}}]).toArray(),
+  db.collection('packages').aggregate([{$match:packageFilter},{$facet:{total:[{$count:'count'}],current:[{$match:{createdAt:{$gte:monthStart,$lte:now}}},{$count:'count'}],previous:[{$match:{createdAt:{$gte:prevMonthStart,$lt:monthStart}}},{$count:'count'}]}}]).toArray(),
+  p.role==='admin'?db.collection('user').aggregate([{$match:{role:{$in:['customer','manager']}}},{$group:{_id:'$role',count:{$sum:1}}}]).toArray():Promise.resolve([]),
+ ]);
+ const booking=bookingRows[0],pkg=packageRows[0];const roleCount=(role:string)=>userRows.find(row=>row._id===role)?.count||0;
+ res.json({data:{statuses:booking?.statuses||[],popular:booking?.popular||[],monthly,awaiting:booking?.awaiting?.[0]||{count:0,amount:0},totalPackages:pkg?.total?.[0]?.count||0,customers:roleCount('customer'),managers:roleCount('manager'),trends:{bookings:{current:booking?.current?.[0]?.count||0,previous:booking?.previous?.[0]?.count||0},packages:{current:pkg?.current?.[0]?.count||0,previous:pkg?.previous?.[0]?.count||0}}}});
+});
 dashboard.get('/admin/users',requireRole('admin'),async(req,res)=>{
  const query=z.object({search:z.string().max(100).optional(),role:z.enum(['customer','manager','admin']).optional(),active:z.enum(['active','inactive']).optional(),sort:z.enum(['name-asc','name-desc','newest']).default('name-asc'),page:z.coerce.number().int().min(1).default(1),limit:z.coerce.number().int().min(1).max(100).default(100)}).parse(req.query);
  const filter:Record<string,unknown>={};if(query.role)filter.role=query.role;if(query.active==='active')filter.active={$ne:false};if(query.active==='inactive')filter.active=false;if(query.search){const safe=query.search.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');filter.$or=[{name:{$regex:safe,$options:'i'}},{email:{$regex:safe,$options:'i'}}]}
