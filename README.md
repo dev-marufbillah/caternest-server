@@ -1,6 +1,6 @@
 # CaterNest server
 
-TypeScript/Express API for the CaterNest catering management platform. This project is in development and is not ready for production or payments.
+TypeScript/Express API for the CaterNest catering management platform. The preview API is deployed at https://caternest-server.vercel.app for https://caternest-client.vercel.app. It is not ready for real payments.
 
 ## Setup
 
@@ -12,7 +12,7 @@ To seed test data, set the six `SEED_*` account variables in `.env`, then run `n
 
 ## Current security boundary
 
-Role changes are admin-only; JWT verification uses Better Auth JWKS and loads the current role from the database. Booking totals and state transitions are enforced server-side. Reviews require a paid completed booking. Sandbox payment endpoints reserve a booking, validate the payment server-to-server and check the amount, currency and risk. Gateway requests and callbacks are covered by mocked integration tests only: real SSLCommerz sandbox credentials, a public callback URL and end-to-end tests are still required. A checkout with an uncertain gateway response remains locked pending manual reconciliation; never clear the lock without verifying the gateway transaction. Google OAuth, production cookie/CORS behavior, Gemini, and payment workflows require live end-to-end verification.
+Role changes are admin-only; JWT verification uses Better Auth JWKS and loads the current role from the database. Booking totals and state transitions are enforced server-side. Reviews require a paid completed booking. Sandbox payment endpoints reserve a booking, validate the payment server-to-server and check the amount, currency and risk. Gateway requests and callbacks are covered by mocked integration tests only: real SSLCommerz sandbox credentials, a public callback URL and end-to-end tests are still required. A checkout with an uncertain gateway response remains locked pending manual reconciliation; never clear the lock without verifying the gateway transaction. Live email/admin login and a real Gemini response have been exercised. Complete Google account login and real sandbox payment workflows require end-to-end verification. A customer can report an issue privately to admins, who can mark bookings for manual review without changing payment state.
 
 ## Serverless deployment
 
@@ -21,3 +21,11 @@ Role changes are admin-only; JWT verification uses Better Auth JWKS and loads th
 ### Occasion category defaults
 
 `npx tsx src/scripts/seed-occasion-categories.ts` inserts the ten occasion categories if absent and fills only missing `shortNote`, `details`, `highlights`, and `faqs` fields. It does not overwrite existing administrator edits or undelete categories. Review category copy and availability in the admin dashboard; included services and prices must be verified against each package.
+
+## OAuth and deployment configuration
+
+Google Cloud OAuth must use the deployed callback `https://caternest-client.vercel.app/api/auth/callback/google` when Better Auth is reached through the client proxy. Local development requires its own authorized JavaScript origin and callback matching the actual local Better Auth base URL; a localhost callback must not be assumed authorized. Never commit OAuth secrets. `CLIENT_ORIGIN` must exactly match the deployed client origin; configure `BETTER_AUTH_URL`, `AUTH_JWKS_URL` and `PUBLIC_API_URL` for the selected deployment, then verify cookies and callbacks. The current API uses Vercel serverless, not Render. A five-minute external uptime monitor is not currently configured and would not guarantee availability.
+
+## Dependencies and demo account
+
+Runtime packages include Express, MongoDB driver, Better Auth, Zod, CORS, Helmet, express-rate-limit, JOSE and dotenv. TypeScript, tsx, Supertest and mongodb-memory-server are development/test tools; see `package.json` for versions. Seed-admin credentials are in the ignored environment variables `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD`; never publish passwords in this README. Seed packages are illustrative and have menu items but no package photos, sample bookings, or reviews. Image/video credits for the client are documented in the client README.
