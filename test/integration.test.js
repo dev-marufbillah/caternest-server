@@ -55,6 +55,7 @@ test('auth, catalog, ownership and booking invariants', async () => {
     const outsider=await signup('outsider@example.com','admin');
     const outsiderToken=(await api.get('/api/auth/token').set('Cookie',outsider.headers['set-cookie'])).body.token;
     const forbidden=await api.get(`/api/bookings/${bookingId}`).set('Authorization',`Bearer ${outsiderToken}`); assert.equal(forbidden.status,404);
+    const profileRole=await api.patch('/api/dashboard/profile').set('Authorization',`Bearer ${customerToken}`).send({name:'New Name',role:'admin'});assert.equal(profileRole.status,400);const profileBusiness=await api.patch('/api/dashboard/profile').set('Authorization',`Bearer ${customerToken}`).send({businessName:'Not a manager'});assert.equal(profileBusiness.status,403);
     const roleChange=await api.patch(`/api/dashboard/admin/users/${managerId}`).set('Authorization',`Bearer ${customerToken}`).send({role:'admin'}); assert.equal(roleChange.status,403);
     const earlyReview=await api.post('/api/reviews').set('Authorization',`Bearer ${customerToken}`).send({bookingId,rating:5,comment:'A delicious family meal.'}); assert.equal(earlyReview.status,403);
     const invalid=await api.patch(`/api/bookings/${bookingId}/status`).set('Authorization',`Bearer ${managerToken}`).send({status:'Completed'}); assert.equal(invalid.status,409);
