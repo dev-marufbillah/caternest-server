@@ -17,3 +17,7 @@ Role changes are admin-only; JWT verification uses Better Auth JWKS and loads th
 ## Serverless deployment
 
 `api/index.ts` and `vercel.json` provide an alternative Node serverless entry point. Set the database, auth, trusted origin, Google and Gemini environment variables on the deployment before use. A public callback URL and sandbox gateway credentials are still required to test payment. The in-process rate limiter is per instance, not a shared production abuse-control solution.
+
+### Occasion category defaults
+
+`npx tsx src/scripts/seed-occasion-categories.ts` inserts the ten occasion categories if absent and fills only missing `shortNote`, `details`, `highlights`, and `faqs` fields. It does not overwrite existing administrator edits or undelete categories. Review category copy and availability in the admin dashboard; included services and prices must be verified against each package.

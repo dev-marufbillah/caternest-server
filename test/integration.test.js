@@ -42,6 +42,14 @@ test('auth, catalog, ownership and booking invariants', async () => {
     const customer=await signup('customer@example.com','admin');
     assert.equal(customer.status,200,JSON.stringify(customer.body));
     const customerToken=(await api.get('/api/auth/token').set('Cookie',customer.headers['set-cookie'])).body.token;
+    const admin=await signup('admin@example.com','admin');
+    await db.collection('user').updateOne({_id:new ObjectId(admin.body.user.id)},{$set:{role:'admin'}});
+    const adminToken=(await api.get('/api/auth/token').set('Cookie',admin.headers['set-cookie'])).body.token;
+    const occasion=await api.post('/api/categories').set('Authorization',`Bearer ${adminToken}`).send({name:'Office test',shortNote:'Team meals',details:'Plan a meeting.',highlights:['Menu options'],faqs:[{question:'How?',answer:'Explore packages.'}]});
+    assert.equal(occasion.status,201,JSON.stringify(occasion.body));
+    const edited=await api.patch(`/api/categories/${occasion.body.data._id}`).set('Authorization',`Bearer ${adminToken}`).send({details:'Updated details',highlights:['Updated highlight']});
+    assert.equal(edited.status,200,JSON.stringify(edited.body));assert.equal(edited.body.data.details,'Updated details');assert.deepEqual(edited.body.data.highlights,['Updated highlight']);assert.equal(edited.body.data.faqs[0].question,'How?');
+    const denied=await api.patch(`/api/categories/${occasion.body.data._id}`).set('Authorization',`Bearer ${customerToken}`).send({details:'Not permitted'});assert.equal(denied.status,403);
     const category=await db.collection('categories').insertOne({name:'Birthday',deleted:false});
     const pkg=await api.post('/api/packages').set('Authorization',`Bearer ${managerToken}`).send({name:'Celebration Feast',description:'A carefully prepared birthday meal.',categoryId:String(category.insertedId),pricePerPerson:500,minGuests:20,images:[],menuItems:[{name:'Rice',description:'Steamed rice',category:'Main'}]});
     assert.equal(pkg.status,201,JSON.stringify(pkg.body));
