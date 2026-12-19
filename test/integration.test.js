@@ -9,6 +9,17 @@ test('auth, catalog, ownership and booking invariants', async () => {
   process.env.MONGODB_URI = memory.getUri();
   process.env.MONGODB_DATABASE = 'caternest_test';
   process.env.BETTER_AUTH_URL = 'http://localhost:47001';
+  process.env.PUBLIC_API_URL = 'https://example.com';
+  process.env.SSLCOMMERZ_STORE_ID = 'sandbox-id';
+  process.env.SSLCOMMERZ_STORE_PASSWORD = 'sandbox-password';
+  const realFetch = globalThis.fetch;
+  let gatewayCalls=0; let transactionId=''; let validAmount='40000.00';
+  globalThis.fetch = async (input, options) => {
+    const url = String(input);
+    if(url.startsWith('https://sandbox.sslcommerz.com/gwprocess/v4/api.php')) { gatewayCalls++; transactionId=new URLSearchParams(options.body).get('tran_id'); return Response.json({status:'SUCCESS',GatewayPageURL:'https://sandbox.sslcommerz.com/checkout/demo',sessionkey:'demo-session'}); }
+    if(url.startsWith('https://sandbox.sslcommerz.com/validator/api/validationserverAPI.php')) return Response.json({status:'VALID',tran_id:transactionId,amount:validAmount,currency_type:'BDT',risk_level:'0',val_id:'verified-id'});
+    return realFetch(input,options);
+  };
   process.env.BETTER_AUTH_SECRET = 'test-secret-not-for-production-123456789';
   const { db, mongo, connectDatabase } = await import('../dist/db.js');
   const { app } = await import('../dist/app.js');
@@ -37,6 +48,8 @@ test('auth, catalog, ownership and booking invariants', async () => {
     const makeBooking=()=>api.post('/api/bookings').set('Authorization',`Bearer ${customerToken}`).send({packageId:String(pkg.body.data._id),eventType:'Birthday',eventDate:new Date(Date.now()+86400000).toISOString(),location:'Dhaka',guestCount:80,total:1});
     const booking=await makeBooking(); assert.equal(booking.status,201,JSON.stringify(booking.body)); assert.equal(booking.body.data.total,40000);
     const bookingId=booking.body.data._id;
+    const earlyPay=await api.post('/api/payments/checkout').set('Authorization',`Bearer ${customerToken}`).send({bookingId,phone:'01712345678'});assert.equal(earlyPay.status,409);
+    const notOwner=await api.post('/api/payments/checkout').set('Authorization',`Bearer ${managerToken}`).send({bookingId,phone:'01712345678'});assert.equal(notOwner.status,403);
     const outsider=await signup('outsider@example.com','admin');
     const outsiderToken=(await api.get('/api/auth/token').set('Cookie',outsider.headers['set-cookie'])).body.token;
     const forbidden=await api.get(`/api/bookings/${bookingId}`).set('Authorization',`Bearer ${outsiderToken}`); assert.equal(forbidden.status,404);
@@ -45,7 +58,17 @@ test('auth, catalog, ownership and booking invariants', async () => {
     const invalid=await api.patch(`/api/bookings/${bookingId}/status`).set('Authorization',`Bearer ${managerToken}`).send({status:'Completed'}); assert.equal(invalid.status,409);
     for (const status of ['Confirmed','Preparation','In Progress','Completed']) {const response=await api.patch(`/api/bookings/${bookingId}/status`).set('Authorization',`Bearer ${managerToken}`).send({status});assert.equal(response.status,200,JSON.stringify(response.body));}
     const noFakePaid=await api.patch(`/api/bookings/${bookingId}/status`).set('Authorization',`Bearer ${managerToken}`).send({status:'Paid'});assert.equal(noFakePaid.status,400);
-    const notices=await api.get('/api/notifications').set('Authorization',`Bearer ${customerToken}`);assert.equal(notices.body.data.length,4);
+    const [first,second]=await Promise.all([api.post('/api/payments/checkout').set('Authorization',`Bearer ${customerToken}`).send({bookingId,phone:'01712345678'}),api.post('/api/payments/checkout').set('Authorization',`Bearer ${customerToken}`).send({bookingId,phone:'01712345678'})]);
+    assert.ok([200,201,409].includes(first.status));assert.ok([200,201,409].includes(second.status));assert.equal(gatewayCalls,1,'only one gateway session is created');
+    let stored=await db.collection('bookings').findOne({_id:new ObjectId(bookingId)});assert.equal(stored.paymentStatus,'Pending');
+    validAmount='1.00';const forged=await api.post('/api/payments/ipn').type('form').send({tran_id:transactionId,val_id:'verified-id'});assert.equal(forged.status,400);stored=await db.collection('bookings').findOne({_id:new ObjectId(bookingId)});assert.equal(stored.paymentStatus,'Pending');
+    validAmount='40000.00';const verified=await api.post('/api/payments/ipn').type('form').send({tran_id:transactionId,val_id:'verified-id'});assert.equal(verified.status,200,JSON.stringify(verified.body));
+    const duplicateIpn=await api.post('/api/payments/ipn').type('form').send({tran_id:transactionId,val_id:'verified-id'});assert.equal(duplicateIpn.status,200);
+    stored=await db.collection('bookings').findOne({_id:new ObjectId(bookingId)});assert.equal(stored.paymentStatus,'Paid');
+    const doublePay=await api.post('/api/payments/checkout').set('Authorization',`Bearer ${customerToken}`).send({bookingId,phone:'01712345678'});assert.equal(doublePay.status,409);
+    const review=await api.post('/api/reviews').set('Authorization',`Bearer ${customerToken}`).send({bookingId,rating:5,comment:'A delicious family meal.'});assert.equal(review.status,201,JSON.stringify(review.body));
+    const repeatReview=await api.post('/api/reviews').set('Authorization',`Bearer ${customerToken}`).send({bookingId,rating:5,comment:'A delicious family meal.'});assert.equal(repeatReview.status,409);
+    const notices=await api.get('/api/notifications').set('Authorization',`Bearer ${customerToken}`);assert.equal(notices.body.data.length,5);
     const cancel=await api.patch(`/api/bookings/${bookingId}/status`).set('Authorization',`Bearer ${customerToken}`).send({status:'Cancelled'});assert.equal(cancel.status,409);
-  } finally {await new Promise(resolve=>server.close(resolve));await mongo.close();await memory.stop();}
+  } finally {await new Promise(resolve=>server.close(resolve));await mongo.close();await memory.stop();globalThis.fetch=realFetch;}
 });
