@@ -67,6 +67,7 @@ test('auth, catalog, ownership and booking invariants', async () => {
     const outsiderToken=(await api.get('/api/auth/token').set('Cookie',outsider.headers['set-cookie'])).body.token;
     const outsiderReport=await api.post(`/api/bookings/${bookingId}/report`).set('Authorization',`Bearer ${outsiderToken}`).send({message:'This should not be allowed.'});assert.equal(outsiderReport.status,404);
     const flag=await api.patch(`/api/dashboard/admin/bookings/${bookingId}/flag`).set('Authorization',`Bearer ${adminToken}`).send({flagged:true,note:'Needs manual review'});assert.equal(flag.status,200);assert.equal(flag.body.data.reviewFlag.note,'Needs manual review');
+    const ownerView=await api.get(`/api/bookings/${bookingId}`).set('Authorization',`Bearer ${customerToken}`);assert.equal(ownerView.body.data.reportedIssue.message,'Please check the delivery arrangements.');assert.equal(ownerView.body.data.reviewFlag,undefined);
     const managerView=await api.get(`/api/bookings/${bookingId}`).set('Authorization',`Bearer ${managerToken}`);assert.equal(managerView.body.data.reportedIssue,undefined);assert.equal(managerView.body.data.reviewFlag,undefined);
     const unflag=await api.patch(`/api/dashboard/admin/bookings/${bookingId}/flag`).set('Authorization',`Bearer ${adminToken}`).send({flagged:false});assert.equal(unflag.status,200);assert.equal(unflag.body.data.reviewFlag,null);
     const forbidden=await api.get(`/api/bookings/${bookingId}`).set('Authorization',`Bearer ${outsiderToken}`); assert.equal(forbidden.status,404);
