@@ -7,6 +7,7 @@ import { auth } from './auth.js';
 import { config } from './config.js';
 import { catalog } from './routes/catalog.js';
 import { bookings } from './routes/bookings.js';
+import { engagement } from './routes/engagement.js';
 import { ZodError } from 'zod';
 export const app = express();
 app.disable('x-powered-by');
@@ -19,6 +20,7 @@ app.use('/api', rateLimit({windowMs: 15 * 60 * 1000, limit: 300, standardHeaders
 app.get('/api/health', (_req, res) => res.json({ ok: true, service: 'CaterNest API' }));
 app.use('/api', catalog);
 app.use('/api/bookings', bookings);
+app.use('/api', engagement);
 app.use((_req, res) => res.status(404).json({ error: { code: 'NOT_FOUND', message: 'This resource could not be found.' } }));
 const errors: ErrorRequestHandler = (err, _req, res, _next) => { if (err instanceof ZodError) { res.status(400).json({error:{code:'VALIDATION_ERROR',message:'Please check your input.',details:err.issues}}); return; } console.error(err); res.status(500).json({error:{code:'INTERNAL_ERROR',message:'Something went wrong. Please try again.'}}); };
 app.use(errors);
