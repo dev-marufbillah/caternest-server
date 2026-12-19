@@ -13,3 +13,7 @@ To seed test data, set the six `SEED_*` account variables in `.env`, then run `n
 ## Current security boundary
 
 Role changes are admin-only; JWT verification uses Better Auth JWKS and loads the current role from the database. Booking totals and state transitions are enforced server-side. Reviews require a paid completed booking. Sandbox payment endpoints reserve a booking, validate the payment server-to-server and check the amount, currency and risk. Gateway requests and callbacks are covered by mocked integration tests only: real SSLCommerz sandbox credentials, a public callback URL and end-to-end tests are still required. A checkout with an uncertain gateway response remains locked pending manual reconciliation; never clear the lock without verifying the gateway transaction. Google OAuth, production cookie/CORS behavior, Gemini, and payment workflows require live end-to-end verification.
+
+## Serverless deployment
+
+`api/index.ts` and `vercel.json` provide an alternative Node serverless entry point. Set the database, auth, trusted origin, Google and Gemini environment variables on the deployment before use. A public callback URL and sandbox gateway credentials are still required to test payment. The in-process rate limiter is per instance, not a shared production abuse-control solution.
