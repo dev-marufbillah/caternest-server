@@ -1,8 +1,15 @@
 import { connectDatabase, db, mongo } from '../db.js';
-// Only add an explicitly illustrative photo where an existing seed listing has no photo.
-const image='https://caternest-client.vercel.app/media/journey/buffet.jpg';
+import {packageMedia,categoryMedia} from './package-media.js';
+// Compare-and-set: only untouched seeded legacy covers, never manager changes.
+const legacy='https://caternest-client.vercel.app/media/journey/buffet.jpg';
 await connectDatabase();
 try {
- const result=await db.collection('packages').updateMany({seeded:true,deleted:{$ne:true},$or:[{images:{$exists:false}},{images:{$size:0}}]},{$set:{images:[image],imageIllustrative:true,updatedAt:new Date()}});
- console.log(`Added illustrative photo to ${result.modifiedCount} seed packages. Existing photos were preserved.`);
+ let packages=0,categories=0;
+ for(const [name,images] of Object.entries(packageMedia)){
+  const r=await db.collection('packages').updateMany({name,seeded:true,deleted:{$ne:true},images:{$eq:[legacy]},imageIllustrative:true},{$set:{images,updatedAt:new Date()}});packages+=r.modifiedCount;
+ }
+ for(const [name,image] of Object.entries(categoryMedia)){
+  const r=await db.collection('categories').updateMany({name,deleted:{$ne:true},image:''},{$set:{image}});categories+=r.modifiedCount;
+ }
+ console.log(`Updated ${packages} untouched seeded packages and ${categories} empty category images. Existing custom images were preserved.`);
 } finally {await mongo.close()}
