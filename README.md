@@ -35,3 +35,7 @@ For a local client proxy listening at `http://localhost:3204`, use `CLIENT_ORIGI
 ### Illustrative seed package photos
 
 `npx tsx src/scripts/seed-package-images.ts` fills an empty image array on existing, non-deleted seed packages only; it never replaces an existing photo. The client labels these as illustrative. When a manager edits the package image, the illustrative flag is cleared. The image source and license are listed in the client README.
+
+### Enabling SSLCommerz sandbox later
+
+Set `SSLCOMMERZ_STORE_ID` and `SSLCOMMERZ_STORE_PASSWORD` in the server environment, together with the already configured public HTTPS `PUBLIC_API_URL` and exact `CLIENT_ORIGIN`, then restart the server or redeploy Vercel so the new environment is loaded. The API uses the SSLCommerz sandbox endpoints only. The callback base must be publicly reachable over HTTPS; trailing slashes are normalized. Never place the store password in client-side variables. Credentials alone do not guarantee the gateway is available or that the store is activated: complete a real sandbox checkout and verify the server-side transaction before treating payment as working. If checkout initialization or an unverified fail/cancel leaves a transaction pending, reconcile it with the gateway before any manual intervention; do not automatically clear the lock.
