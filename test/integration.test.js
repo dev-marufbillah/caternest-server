@@ -95,6 +95,9 @@ test('auth, catalog, ownership and booking invariants', async () => {
     const review=await api.post('/api/reviews').set('Authorization',`Bearer ${customerToken}`).send({bookingId,rating:5,comment:'A delicious family meal.'});assert.equal(review.status,201,JSON.stringify(review.body));
     const repeatReview=await api.post('/api/reviews').set('Authorization',`Bearer ${customerToken}`).send({bookingId,rating:5,comment:'A delicious family meal.'});assert.equal(repeatReview.status,409);
     const notices=await api.get('/api/notifications').set('Authorization',`Bearer ${customerToken}`);assert.equal(notices.body.data.length,5);
+    const customerId=customer.body.user.id;
+    await db.collection('transactions').insertMany(Array.from({length:25},(_,i)=>({transactionId:`history-${i}`,bookingId:new ObjectId().toString(),customerId,status:'Paid',amount:100,paidAt:new Date(Date.UTC(2020,i,1))})));
+    const stats=await api.get('/api/dashboard/stats').set('Authorization',`Bearer ${customerToken}`);assert.equal(stats.status,200);assert.equal(stats.body.data.monthly.length,24);assert.equal(stats.body.data.monthly.some(x=>x._id==='2020-01'),false);assert.equal(stats.body.data.monthly.at(-1)._id,new Date().toISOString().slice(0,7));
     const cancel=await api.patch(`/api/bookings/${bookingId}/status`).set('Authorization',`Bearer ${customerToken}`).send({status:'Cancelled'});assert.equal(cancel.status,409);
   } finally {await new Promise(resolve=>server.close(resolve));await mongo.close();await memory.stop();globalThis.fetch=realFetch;}
 });

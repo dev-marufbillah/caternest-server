@@ -5,7 +5,7 @@ dashboard.get('/manager/packages',requireRole('manager'),async(req,res)=>{const 
 dashboard.get('/stats',async(req,res)=>{const p=req.principal!;const filter=p.role==='customer'?{customerId:p.id}:p.role==='manager'?{managerId:p.id}:{};const [statuses,popular,monthly,awaiting,totalPackages,customers,managers]=await Promise.all([
  db.collection('bookings').aggregate([{$match:filter},{$group:{_id:'$status',count:{$sum:1}}},{$sort:{count:-1}}]).toArray(),
  db.collection('bookings').aggregate([{$match:filter},{$group:{_id:'$packageId',name:{$first:'$packageSnapshot.name'},count:{$sum:1}}},{$sort:{count:-1}},{$limit:8}]).toArray(),
- db.collection('transactions').aggregate([{$match:{...filter,status:'Paid'}},{$group:{_id:{$dateToString:{format:'%Y-%m',date:'$paidAt'}},revenue:{$sum:'$amount'}}},{$sort:{_id:1}},{$limit:24}]).toArray(),
+ db.collection('transactions').aggregate([{$match:{...filter,status:'Paid'}},{$group:{_id:{$dateToString:{format:'%Y-%m',date:'$paidAt'}},revenue:{$sum:'$amount'}}},{$sort:{_id:-1}},{$limit:24},{$sort:{_id:1}}]).toArray(),
  db.collection('bookings').aggregate([{$match:{...filter,status:'Completed',paymentStatus:{$ne:'Paid'}}},{$group:{_id:null,count:{$sum:1},amount:{$sum:'$total'}}}]).toArray(),
  db.collection('packages').countDocuments({deleted:{$ne:true},...(p.role==='manager'?{managerId:p.id}:{})}),
  p.role==='admin'?db.collection('user').countDocuments({role:'customer'}):Promise.resolve(0),
