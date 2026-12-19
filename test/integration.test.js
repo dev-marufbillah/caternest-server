@@ -1,0 +1,44 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+import request from 'supertest';
+import { ObjectId } from 'mongodb';
+
+test('auth, catalog, ownership and booking invariants', async () => {
+  const memory = await MongoMemoryServer.create();
+  process.env.MONGODB_URI = memory.getUri();
+  process.env.MONGODB_DATABASE = 'caternest_test';
+  process.env.BETTER_AUTH_URL = 'http://localhost:47001';
+  process.env.BETTER_AUTH_SECRET = 'test-secret-not-for-production-123456789';
+  const { db, mongo, connectDatabase } = await import('../dist/db.js');
+  const { app } = await import('../dist/app.js');
+  await connectDatabase();
+  const server = app.listen(47001);
+  const api = request(server);
+  try {
+    const signup = async (email, role) => api.post('/api/auth/sign-up/email').set('Origin','http://localhost:3000').send({name:'Test user',email,password:'strongpassword123',role});
+    const manager=await signup('manager@example.com','admin');
+    assert.equal(manager.status,200,JSON.stringify(manager.body));
+    const managerId=manager.body.user.id;
+    let user=await db.collection('user').findOne({_id:new ObjectId(managerId)});
+    assert.equal(user.role,'customer','signup must not allow role elevation');
+    await db.collection('user').updateOne({_id:new ObjectId(managerId)},{$set:{role:'manager'}});
+    const tokenResponse=await api.get('/api/auth/token').set('Cookie',manager.headers['set-cookie']);
+    assert.equal(tokenResponse.status,200,JSON.stringify(tokenResponse.body));
+    const managerToken=tokenResponse.body.token;
+    const customer=await signup('customer@example.com','admin');
+    assert.equal(customer.status,200,JSON.stringify(customer.body));
+    const customerToken=(await api.get('/api/auth/token').set('Cookie',customer.headers['set-cookie'])).body.token;
+    const category=await db.collection('categories').insertOne({name:'Birthday',deleted:false});
+    const pkg=await api.post('/api/packages').set('Authorization',`Bearer ${managerToken}`).send({name:'Celebration Feast',description:'A carefully prepared birthday meal.',categoryId:String(category.insertedId),pricePerPerson:500,minGuests:20,images:[],menuItems:[{name:'Rice',description:'Steamed rice',category:'Main'}]});
+    assert.equal(pkg.status,201,JSON.stringify(pkg.body));
+    const list=await api.get('/api/packages?search=Celebration&category=Birthday&minPrice=400&sort=price-asc');
+    assert.equal(list.body.total,1);
+    const makeBooking=()=>api.post('/api/bookings').set('Authorization',`Bearer ${customerToken}`).send({packageId:String(pkg.body.data._id),eventType:'Birthday',eventDate:new Date(Date.now()+86400000).toISOString(),location:'Dhaka',guestCount:80,total:1});
+    const booking=await makeBooking(); assert.equal(booking.status,201,JSON.stringify(booking.body)); assert.equal(booking.body.data.total,40000);
+    const bookingId=booking.body.data._id;
+    const invalid=await api.patch(`/api/bookings/${bookingId}/status`).set('Authorization',`Bearer ${managerToken}`).send({status:'Completed'}); assert.equal(invalid.status,409);
+    for (const status of ['Confirmed','Preparation','In Progress','Completed']) {const response=await api.patch(`/api/bookings/${bookingId}/status`).set('Authorization',`Bearer ${managerToken}`).send({status});assert.equal(response.status,200,JSON.stringify(response.body));}
+    const cancel=await api.patch(`/api/bookings/${bookingId}/status`).set('Authorization',`Bearer ${customerToken}`).send({status:'Cancelled'});assert.equal(cancel.status,409);
+  } finally {await new Promise(resolve=>server.close(resolve));await mongo.close();await memory.stop();}
+});
