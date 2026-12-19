@@ -1,4 +1,13 @@
 import 'dotenv/config';
 import { z } from 'zod';
-const schema = z.object({ PORT: z.coerce.number().int().positive().default(4000), CLIENT_ORIGIN: z.string().url().default('http://localhost:3000') });
+const schema = z.object({
+  PORT: z.coerce.number().int().positive().default(4000),
+  CLIENT_ORIGIN: z.string().url().default('http://localhost:3000'),
+  MONGODB_URI: z.string().min(1),
+  MONGODB_DATABASE: z.string().default('caternest'),
+  BETTER_AUTH_URL: z.string().url().default('http://localhost:4000'),
+  BETTER_AUTH_SECRET: z.string().min(32),
+  GOOGLE_CLIENT_ID: z.string().optional(),
+  GOOGLE_CLIENT_SECRET: z.string().optional(),
+});
 export const config = schema.parse(process.env);
