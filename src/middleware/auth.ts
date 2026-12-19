@@ -6,7 +6,7 @@ import { db } from '../db.js';
 export type Role = 'customer' | 'manager' | 'admin';
 export interface Principal { id: string; role: Role }
 declare global { namespace Express { interface Request { principal?: Principal } } }
-const jwks = createRemoteJWKSet(new URL('/api/auth/jwks', config.BETTER_AUTH_URL));
+const jwks = createRemoteJWKSet(new URL(config.AUTH_JWKS_URL || '/api/auth/jwks', config.BETTER_AUTH_URL));
 export const verifyJWT: RequestHandler = async (req, res, next) => {
   const token = /^Bearer (.+)$/i.exec(req.headers.authorization ?? '')?.[1];
   if (!token) { res.status(401).json({error:{code:'UNAUTHENTICATED',message:'Please sign in.'}}); return; }

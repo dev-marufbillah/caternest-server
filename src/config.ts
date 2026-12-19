@@ -6,6 +6,7 @@ const schema = z.object({
   MONGODB_URI: z.string().min(1),
   MONGODB_DATABASE: z.string().default('caternest'),
   BETTER_AUTH_URL: z.string().url().default('http://localhost:4000'),
+  AUTH_JWKS_URL: z.string().url().optional().or(z.literal('')),
   BETTER_AUTH_SECRET: z.string().min(32),
   PUBLIC_API_URL: z.string().url().optional().or(z.literal('')),
   SSLCOMMERZ_STORE_ID: z.string().optional(),
