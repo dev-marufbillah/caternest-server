@@ -45,6 +45,16 @@ test('auth, catalog, ownership and booking invariants', async () => {
     const admin=await signup('admin@example.com','admin');
     await db.collection('user').updateOne({_id:new ObjectId(admin.body.user.id)},{$set:{role:'admin'}});
     const adminToken=(await api.get('/api/auth/token').set('Cookie',admin.headers['set-cookie'])).body.token;
+    const msg={name:'Test Person',email:'test@example.com',phone:'',subject:'Feedback',message:'This is a test message.'};
+    assert.equal((await api.post('/api/contact').send({...msg,email:'bad'})).status,400);
+    assert.equal((await api.post('/api/contact').send({...msg,website:'spam'})).status,202);
+    assert.equal(await db.collection('messages').countDocuments(),0,'honeypot must not store a message');
+    assert.equal((await api.post('/api/contact').send(msg)).status,201);
+    assert.equal((await api.get('/api/dashboard/admin/messages').set('Authorization',`Bearer ${customerToken}`)).status,403);
+    const inbox=await api.get('/api/dashboard/admin/messages').set('Authorization',`Bearer ${adminToken}`);assert.equal(inbox.status,200);assert.equal(inbox.body.data[0].message,msg.message);
+    await api.post('/api/contact').send(msg);await api.post('/api/contact').send(msg);
+    assert.equal((await api.post('/api/contact').send(msg)).status,429,'shared IP limit must apply');
+
     const occasion=await api.post('/api/categories').set('Authorization',`Bearer ${adminToken}`).send({name:'Office test',shortNote:'Team meals',details:'Plan a meeting.',highlights:['Menu options'],faqs:[{question:'How?',answer:'Explore packages.'}]});
     assert.equal(occasion.status,201,JSON.stringify(occasion.body));
     const edited=await api.patch(`/api/categories/${occasion.body.data._id}`).set('Authorization',`Bearer ${adminToken}`).send({details:'Updated details',highlights:['Updated highlight']});
