@@ -6,7 +6,7 @@ TypeScript/Express API for the CaterNest catering management platform. The previ
 
 Use Node.js 20.9+ and MongoDB 4.2+. Copy `.env.example` to `.env` and configure a MongoDB connection, a random Better Auth secret of at least 32 characters, the API URL, and the exact client origin. Supply Google OAuth credentials and the Gemini key only if those integrations are configured. Run `npm install` then `npm run dev`.
 
-To seed test data, set the six `SEED_*` account variables in `.env`, then run `npm run seed`. The script creates an admin, two managers, categories and packages; it does not update existing passwords. Never run a seed with unintended production credentials. Seed data is illustrative, without photographs or payment records.
+To seed test data, set the six `SEED_*` account variables in `.env`, then run `npm run seed`. The script creates an admin, two managers, categories and packages; it does not update existing passwords. Never run a seed with unintended production credentials. Seed data uses an explicitly labeled, licensed illustrative buffet photograph, not images of actual package items; it does not create payment records.
 
 `npm test` runs integration tests against an ephemeral MongoDB server; its first run downloads a MongoDB binary. `npm run typecheck` and `npm run build` perform additional checks.
 
@@ -28,6 +28,10 @@ Google Cloud OAuth must use the deployed callback `https://caternest-client.verc
 
 ## Dependencies and demo account
 
-Runtime packages include Express, MongoDB driver, Better Auth, Zod, CORS, Helmet, express-rate-limit, JOSE and dotenv. TypeScript, tsx, Supertest and mongodb-memory-server are development/test tools; see `package.json` for versions. Seed-admin credentials are in the ignored environment variables `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD`; never publish passwords in this README. Seed packages are illustrative and have menu items but no package photos, sample bookings, or reviews. Image/video credits for the client are documented in the client README.
+Runtime packages include Express, MongoDB driver, Better Auth, Zod, CORS, Helmet, express-rate-limit, JOSE and dotenv. TypeScript, tsx, Supertest and mongodb-memory-server are development/test tools; see `package.json` for versions. Seed-admin credentials are in the ignored environment variables `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD`; never publish passwords in this README. Seed packages have menu items and explicitly labeled illustrative photos; sample bookings and reviews are not generated. Image/video credits for the client are documented in the client README.
 
 For a local client proxy listening at `http://localhost:3204`, use `CLIENT_ORIGIN=http://localhost:3204`, `BETTER_AUTH_URL=http://localhost:3204`, and `AUTH_JWKS_URL=http://localhost:3204/api/auth/jwks` in the local server environment; use the port actually running the client. Register `http://localhost:3204/api/auth/callback/google` as an authorized redirect URI for that development OAuth client. The redirect is generated correctly with this configuration, but a complete Google sign-in still requires Google Console authorization and a user to authenticate.
+
+### Illustrative seed package photos
+
+`npx tsx src/scripts/seed-package-images.ts` fills an empty image array on existing, non-deleted seed packages only; it never replaces an existing photo. The client labels these as illustrative. When a manager edits the package image, the illustrative flag is cleared. The image source and license are listed in the client README.
