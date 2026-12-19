@@ -7,6 +7,9 @@ const schema = z.object({
   MONGODB_DATABASE: z.string().default('caternest'),
   BETTER_AUTH_URL: z.string().url().default('http://localhost:4000'),
   BETTER_AUTH_SECRET: z.string().min(32),
+  PUBLIC_API_URL: z.string().url().optional().or(z.literal('')),
+  SSLCOMMERZ_STORE_ID: z.string().optional(),
+  SSLCOMMERZ_STORE_PASSWORD: z.string().optional(),
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
 });
