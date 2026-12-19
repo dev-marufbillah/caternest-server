@@ -56,6 +56,9 @@ test('auth, catalog, ownership and booking invariants', async () => {
     await db.collection('packages').updateOne({_id:new ObjectId(pkg.body.data._id)},{$set:{imageIllustrative:true}});
     const samePhoto=await api.patch(`/api/packages/${pkg.body.data._id}`).set('Authorization',`Bearer ${managerToken}`).send({images:[]});assert.equal(samePhoto.status,200);assert.equal(samePhoto.body.data.imageIllustrative,true);
     const photoEdit=await api.patch(`/api/packages/${pkg.body.data._id}`).set('Authorization',`Bearer ${managerToken}`).send({images:['https://example.com/actual-photo.jpg']});assert.equal(photoEdit.status,200);assert.equal(photoEdit.body.data.imageIllustrative,undefined);
+    const adminPackages=await api.get('/api/dashboard/admin/packages?sort=price-asc&page=1&limit=1').set('Authorization',`Bearer ${adminToken}`);assert.equal(adminPackages.status,200);assert.equal(adminPackages.body.total,1);assert.equal(adminPackages.body.pages,1);
+    const users=await api.get('/api/dashboard/admin/users?role=manager&active=active&sort=name-asc&page=1&limit=1').set('Authorization',`Bearer ${adminToken}`);assert.equal(users.status,200);assert.equal(users.body.total,1);assert.equal(users.body.pages,1);assert.equal(users.body.data[0].role,'manager');
+    const forbiddenUsers=await api.get('/api/dashboard/admin/users').set('Authorization',`Bearer ${customerToken}`);assert.equal(forbiddenUsers.status,403);
     const list=await api.get('/api/packages?search=Celebration&category=Birthday&minPrice=400&sort=price-asc');
     assert.equal(list.body.total,1);
     const makeBooking=()=>api.post('/api/bookings').set('Authorization',`Bearer ${customerToken}`).send({packageId:String(pkg.body.data._id),eventType:'Birthday',eventDate:new Date(Date.now()+86400000).toISOString(),location:'Dhaka',guestCount:80,total:1});
@@ -97,6 +100,9 @@ test('auth, catalog, ownership and booking invariants', async () => {
     const notices=await api.get('/api/notifications').set('Authorization',`Bearer ${customerToken}`);assert.equal(notices.body.data.length,5);
     const customerId=customer.body.user.id;
     await db.collection('transactions').insertMany(Array.from({length:25},(_,i)=>({transactionId:`history-${i}`,bookingId:new ObjectId().toString(),customerId,status:'Paid',amount:100,paidAt:new Date(Date.UTC(2020,i,1))})));
+    const paged=await api.get('/api/dashboard/transactions?search=history-&sort=oldest&page=2&limit=10').set('Authorization',`Bearer ${customerToken}`);assert.equal(paged.status,200);assert.equal(paged.body.total,25);assert.equal(paged.body.data.length,10);assert.equal(paged.body.pages,3);assert.equal(paged.body.data[0].transactionId,'history-10');
+    const scoped=await api.get('/api/dashboard/transactions?search=history-').set('Authorization',`Bearer ${outsiderToken}`);assert.equal(scoped.body.total,0);
+    const adminSort=await api.get('/api/dashboard/admin/bookings?sort=event-asc').set('Authorization',`Bearer ${adminToken}`);assert.equal(adminSort.status,200);
     const stats=await api.get('/api/dashboard/stats').set('Authorization',`Bearer ${customerToken}`);assert.equal(stats.status,200);assert.equal(stats.body.data.monthly.length,24);assert.equal(stats.body.data.monthly.some(x=>x._id==='2020-01'),false);assert.equal(stats.body.data.monthly.at(-1)._id,new Date().toISOString().slice(0,7));
     const cancel=await api.patch(`/api/bookings/${bookingId}/status`).set('Authorization',`Bearer ${customerToken}`).send({status:'Cancelled'});assert.equal(cancel.status,409);
   } finally {await new Promise(resolve=>server.close(resolve));await mongo.close();await memory.stop();globalThis.fetch=realFetch;}
