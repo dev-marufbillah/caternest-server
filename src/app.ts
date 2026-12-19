@@ -13,6 +13,7 @@ import { payments } from './payments/routes.js';
 import { ZodError } from 'zod';
 export const app = express();
 app.disable('x-powered-by');
+if (process.env.VERCEL === '1') app.set('trust proxy', 1);
 app.use(helmet());
 app.use(cors({ origin: config.CLIENT_ORIGIN, credentials: true }));
 app.use('/api/auth', rateLimit({windowMs: 15 * 60 * 1000, limit: 100, standardHeaders: 'draft-7', legacyHeaders: false}));
