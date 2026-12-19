@@ -11,15 +11,15 @@ test('auth, catalog, ownership and booking invariants', async () => {
   process.env.CLIENT_ORIGIN = 'http://localhost:3000';
   process.env.BETTER_AUTH_URL = 'http://localhost:47001';
   process.env.AUTH_JWKS_URL = 'http://localhost:47001/api/auth/jwks';
-  process.env.PUBLIC_API_URL = 'https://example.com';
+  process.env.PUBLIC_API_URL = 'https://example.com/';
   process.env.SSLCOMMERZ_STORE_ID = 'sandbox-id';
   process.env.SSLCOMMERZ_STORE_PASSWORD = 'sandbox-password';
   const realFetch = globalThis.fetch;
-  let gatewayCalls=0; let transactionId=''; let validAmount='40000.00';
+  let gatewayCalls=0; let transactionId=''; let validAmount='40000.00'; let currency='BDT'; let risk='0'; let callbackUrl='';
   globalThis.fetch = async (input, options) => {
     const url = String(input);
-    if(url.startsWith('https://sandbox.sslcommerz.com/gwprocess/v4/api.php')) { gatewayCalls++; transactionId=new URLSearchParams(options.body).get('tran_id'); return Response.json({status:'SUCCESS',GatewayPageURL:'https://sandbox.sslcommerz.com/checkout/demo',sessionkey:'demo-session'}); }
-    if(url.startsWith('https://sandbox.sslcommerz.com/validator/api/validationserverAPI.php')) return Response.json({status:'VALID',tran_id:transactionId,amount:validAmount,currency_type:'BDT',risk_level:'0',val_id:'verified-id'});
+    if(url.startsWith('https://sandbox.sslcommerz.com/gwprocess/v4/api.php')) { gatewayCalls++; transactionId=new URLSearchParams(options.body).get('tran_id'); callbackUrl=new URLSearchParams(options.body).get('success_url'); return Response.json({status:'SUCCESS',GatewayPageURL:'https://sandbox.sslcommerz.com/checkout/demo',sessionkey:'demo-session'}); }
+    if(url.startsWith('https://sandbox.sslcommerz.com/validator/api/validationserverAPI.php')) return Response.json({status:'VALID',tran_id:transactionId,amount:validAmount,currency_type:currency,risk_level:risk,val_id:'verified-id'});
     return realFetch(input,options);
   };
   process.env.BETTER_AUTH_SECRET = 'test-secret-not-for-production-123456789';
@@ -82,8 +82,11 @@ test('auth, catalog, ownership and booking invariants', async () => {
     const noFakePaid=await api.patch(`/api/bookings/${bookingId}/status`).set('Authorization',`Bearer ${managerToken}`).send({status:'Paid'});assert.equal(noFakePaid.status,400);
     const [first,second]=await Promise.all([api.post('/api/payments/checkout').set('Authorization',`Bearer ${customerToken}`).send({bookingId,phone:'01712345678'}),api.post('/api/payments/checkout').set('Authorization',`Bearer ${customerToken}`).send({bookingId,phone:'01712345678'})]);
     assert.ok([200,201,409].includes(first.status));assert.ok([200,201,409].includes(second.status));assert.equal(gatewayCalls,1,'only one gateway session is created');
+    assert.equal(callbackUrl,'https://example.com/api/payments/callback/success');
     let stored=await db.collection('bookings').findOne({_id:new ObjectId(bookingId)});assert.equal(stored.paymentStatus,'Pending');
     validAmount='1.00';const forged=await api.post('/api/payments/ipn').type('form').send({tran_id:transactionId,val_id:'verified-id'});assert.equal(forged.status,400);stored=await db.collection('bookings').findOne({_id:new ObjectId(bookingId)});assert.equal(stored.paymentStatus,'Pending');
+    validAmount='40000.00';currency='USD';const wrongCurrency=await api.post('/api/payments/ipn').type('form').send({tran_id:transactionId,val_id:'verified-id'});assert.equal(wrongCurrency.status,400);
+    currency='BDT';risk='1';const risky=await api.post('/api/payments/ipn').type('form').send({tran_id:transactionId,val_id:'verified-id'});assert.equal(risky.status,400);risk='0';
     validAmount='40000.00';const verified=await api.post('/api/payments/ipn').type('form').send({tran_id:transactionId,val_id:'verified-id'});assert.equal(verified.status,200,JSON.stringify(verified.body));
     const duplicateIpn=await api.post('/api/payments/ipn').type('form').send({tran_id:transactionId,val_id:'verified-id'});assert.equal(duplicateIpn.status,200);
     stored=await db.collection('bookings').findOne({_id:new ObjectId(bookingId)});assert.equal(stored.paymentStatus,'Paid');
