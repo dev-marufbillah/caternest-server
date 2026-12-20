@@ -15,7 +15,6 @@ test('auth, catalog, ownership and booking invariants', async () => {
   process.env.BETTER_AUTH_URL = 'http://localhost:47001';
   process.env.AUTH_JWKS_URL = 'http://localhost:47001/api/auth/jwks';
   process.env.PUBLIC_API_URL = 'https://example.com/';
-  process.env.PAYMENT_GATEWAY = 'stripe';
   process.env.STRIPE_SECRET_KEY = 'rk_test_mock';
   process.env.GEMINI_API_KEY = 'test-key-not-a-real-secret';
   let assistantSystemPrompt='';
@@ -111,7 +110,7 @@ test('auth, catalog, ownership and booking invariants', async () => {
     for(const token of [customerToken,managerToken,adminToken]){const summary=await api.get('/api/dashboard/stats').set('Authorization',`Bearer ${token}`);assert.equal(summary.status,200);assert.equal(summary.body.data.statuses.find(s=>s._id==='Completed')?.count,1);assert.equal(summary.body.data.awaiting.count,1);assert.equal(summary.body.data.awaiting.amount,40000);assert.equal(summary.body.data.popular[0].count,1)}
     const outsideSummary=await api.get('/api/dashboard/stats').set('Authorization',`Bearer ${outsiderToken}`);assert.equal(outsideSummary.body.data.statuses.length,0);assert.equal(outsideSummary.body.data.awaiting.count,0);
     const noFakePaid=await api.patch(`/api/bookings/${bookingId}/status`).set('Authorization',`Bearer ${managerToken}`).send({status:'Paid'});assert.equal(noFakePaid.status,400);
-    const {config}=await import('../dist/config.js');assert.equal((await api.get('/api/payments/config')).body.data.provider,'stripe');config.PAYMENT_GATEWAY='shurjopay';assert.equal((await api.get('/api/payments/config')).body.data.provider,'shurjopay');assert.equal((await api.post('/api/payments/checkout').set('Authorization',`Bearer ${customerToken}`).send({bookingId})).status,400,'legacy flow requires phone');config.PAYMENT_GATEWAY='stripe';
+    assert.equal((await api.get('/api/payments/config')).body.data.provider,'stripe');
     const first=await api.post('/api/payments/checkout').set('Authorization',`Bearer ${customerToken}`).send({bookingId});
     assert.equal(first.status,201,JSON.stringify(first.body));assert.equal(gatewayCalls,1);
     const resume=await api.post('/api/payments/checkout').set('Authorization',`Bearer ${customerToken}`).send({bookingId});assert.equal(resume.status,201);assert.equal(gatewayCalls,1);

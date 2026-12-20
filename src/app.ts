@@ -10,7 +10,6 @@ import { bookings } from './routes/bookings.js';
 import { engagement } from './routes/engagement.js';
 import { dashboard } from './routes/dashboard.js';
 import { payments, stripeWebhook } from './payments/routes.js';
-import { legacyPayments } from './payments/legacy-routes.js';
 import {contact} from './routes/contact.js';
 import { ZodError } from 'zod';
 export const app = express();
@@ -24,11 +23,8 @@ app.post('/api/payments/stripe/webhook', express.raw({type:'application/json',li
 app.use(express.json({ limit: '64kb' }));
 app.use('/api', rateLimit({windowMs: 15 * 60 * 1000, limit: 300, standardHeaders: 'draft-7', legacyHeaders: false}));
 app.get(['/api/health', '/health'], (_req, res) => res.json({ ok: true, service: 'CaterNest API' }));
-app.get('/api/payments/config', (_req,res)=>res.set('Cache-Control','no-store').json({data:{provider:config.PAYMENT_GATEWAY}}));
-app.use('/api/payments', (req,res,next)=>{if(req.path==='/checkout'&&req.method==='POST'&&config.PAYMENT_GATEWAY==='shurjopay')return legacyPayments(req,res,next);next()});
+app.get('/api/payments/config', (_req,res)=>res.set('Cache-Control','no-store').json({data:{provider:'stripe'}}));
 app.use('/api/payments', payments);
-// Keep legacy callbacks available until every in-flight attempt is reconciled.
-app.use('/api/payments', express.urlencoded({extended:false,limit:'16kb'}), legacyPayments);
 app.use('/api', contact);
 app.use('/api', catalog);
 app.use('/api/bookings', bookings);

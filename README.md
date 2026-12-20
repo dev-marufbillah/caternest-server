@@ -44,8 +44,6 @@ Set `STRIPE_SECRET_KEY` (restricted test key), `STRIPE_PUBLISHABLE_KEY`, optiona
 
 The server stores the booking amount in BDT and charges a fixed test conversion of **BDT 120 = USD 1**, rounded to the nearest US cent. Minimum checkout is USD 0.50. This is a deterministic test-only rate, not a real exchange quote. The original BDT amount remains visible. Use card `4242 4242 4242 4242` for success or `4000 0000 0000 0002` for a decline, with any future expiry and CVC.
 
-During migration, `PAYMENT_GATEWAY=stripe` selects Stripe; `PAYMENT_GATEWAY=shurjopay` and a redeploy restores the existing sandbox gateway. Keep the legacy environment values until in-flight attempts are reconciled and the migration is verified.
-
 The server retrieves the session from Stripe and verifies test mode, paid status, USD amount, booking and transaction metadata before marking Paid. Returning twice is idempotent. An open session is expired before a cancellation releases the booking. If the outcome is uncertain it stays locked for reconciliation, not a blind retry. Old records remain labelled legacy. Configure `STRIPE_WEBHOOK_SECRET` and a Stripe test webhook for `/api/payments/stripe/webhook` with `checkout.session.completed`; until configured, browser-return verification works but an absent return requires reconciliation.
 
 ## Project, repositories and role-based API
