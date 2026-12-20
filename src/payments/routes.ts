@@ -67,11 +67,13 @@ payments.post('/stripe/cancel',verifyJWT,requireRole('customer'),async(req,res)=
  try{
   if(!t.gatewayOrderId){res.status(409).json(conflict('Checkout is still being created; retry later.'));return}
   let s=await stripeClient().checkout.sessions.retrieve(t.gatewayOrderId);
+  // Stripe can clear last_payment_error when expiration cancels the intent.
+  // Read it while the session is still open, then expire before releasing the booking.
+  let failureKind:'cancel'|'fail'='cancel';
+  if(s.status==='open'&&typeof s.payment_intent==='string'){const intent=await stripeClient().paymentIntents.retrieve(s.payment_intent);if(!intent.livemode&&intent.last_payment_error)failureKind='fail'}
   if(s.status==='open') {try{s=await stripeClient().checkout.sessions.expire(s.id)}catch{s=await stripeClient().checkout.sessions.retrieve(s.id)}}
   if(s.payment_status==='paid'){await recordPaid(s);res.status(409).json(conflict('This payment was completed. Check your payments.'));return}
   if(s.status!=='expired'){res.status(409).json(conflict('Payment is still being checked.'));return}
-  let failureKind:'cancel'|'fail'='cancel';
-  if(typeof s.payment_intent==='string'){const intent=await stripeClient().paymentIntents.retrieve(s.payment_intent);if(!intent.livemode&&intent.last_payment_error)failureKind='fail'}
   const result=await db.collection('transactions').updateOne({transactionId,status:{$in:['Pending','Failed']}},{$set:{status:'Failed',failureKind,updatedAt:new Date()}});
   if(result.matchedCount)await db.collection('bookings').updateOne({_id:new ObjectId(t.bookingId),paymentTransactionId:transactionId,paymentStatus:'Pending'},{$set:{paymentStatus:'Unpaid',updatedAt:new Date()},$unset:{paymentTransactionId:''}});
   res.json({data:{transactionId,status:failureKind==='fail'?'Failed':'Cancelled'}});
