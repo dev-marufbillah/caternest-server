@@ -11,11 +11,11 @@ dashboard.get('/stats',async(req,res)=>{
   db.collection('bookings').aggregate([{$match:filter},{$facet:{
    statuses:[{$group:{_id:'$status',count:{$sum:1}}},{$sort:{count:-1}}],
    popular:[{$group:{_id:'$packageId',name:{$first:'$packageSnapshot.name'},count:{$sum:1}}},{$sort:{count:-1}},{$limit:8}],
-   awaiting:[{$match:{status:'Completed',paymentStatus:{$ne:'Paid'}}},{$group:{_id:null,count:{$sum:1},amount:{$sum:'$total'}}}],
+   awaiting:[{$match:{status:{$in:['Confirmed','Preparation','In Progress','Completed']},paymentStatus:{$ne:'Paid'}}},{$group:{_id:null,count:{$sum:1},amount:{$sum:'$total'}}}],
    current:[{$match:{createdAt:{$gte:monthStart,$lte:now}}},{$count:'count'}],
    previous:[{$match:{createdAt:{$gte:prevMonthStart,$lt:monthStart}}},{$count:'count'}],
   }}]).toArray(),
-  db.collection('transactions').aggregate([{$match:{...filter,status:'Paid'}},{$group:{_id:{$dateToString:{format:'%Y-%m',date:'$paidAt'}},revenue:{$sum:'$amount'}}},{$sort:{_id:-1}},{$limit:24},{$sort:{_id:1}}]).toArray(),
+  db.collection('transactions').aggregate([{$match:{...filter,status:'Paid',environment:{$ne:'sandbox'}}},{$group:{_id:{$dateToString:{format:'%Y-%m',date:'$paidAt'}},revenue:{$sum:'$amount'}}},{$sort:{_id:-1}},{$limit:24},{$sort:{_id:1}}]).toArray(),
   db.collection('packages').aggregate([{$match:packageFilter},{$facet:{total:[{$count:'count'}],current:[{$match:{createdAt:{$gte:monthStart,$lte:now}}},{$count:'count'}],previous:[{$match:{createdAt:{$gte:prevMonthStart,$lt:monthStart}}},{$count:'count'}]}}]).toArray(),
   p.role==='admin'?db.collection('user').aggregate([{$match:{role:{$in:['customer','manager']}}},{$group:{_id:'$role',count:{$sum:1}}}]).toArray():Promise.resolve([]),
  ]);
