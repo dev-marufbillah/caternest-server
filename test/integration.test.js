@@ -120,15 +120,21 @@ test('auth, catalog, ownership and booking invariants', async () => {
     const duplicateIpn=await api.post('/api/payments/ipn').send({order_id:gatewayOrderId});assert.equal(duplicateIpn.status,200);
     stored=await db.collection('bookings').findOne({_id:new ObjectId(bookingId)});assert.equal(stored.paymentStatus,'Paid');
     const transactionList=await api.get('/api/dashboard/transactions').set('Authorization',`Bearer ${customerToken}`);assert.equal(transactionList.status,200);assert.equal(transactionList.body.data.length,1);assert.equal(transactionList.body.data[0].sessionKey,undefined);const outsiderTransactions=await api.get('/api/dashboard/transactions').set('Authorization',`Bearer ${outsiderToken}`);assert.equal(outsiderTransactions.body.data.length,0);
+    const successReturn=await api.get(`/api/payments/callback/result?order_id=${gatewayOrderId}`);assert.match(successReturn.headers.location,/\/payment\/success\?transaction=/);
+    for(const token of [customerToken,managerToken,adminToken]){const list=await api.get('/api/dashboard/payments?search=Celebration').set('Authorization',`Bearer ${token}`);assert.equal(list.status,200,JSON.stringify(list.body));assert.equal(list.body.total,1);assert.equal(list.body.data[0].packageName,'Celebration Feast');assert.equal(list.body.summary.sandboxPaid,40000);assert.equal(list.body.summary.paid,0);const details=await api.get(`/api/dashboard/payments/${transactionId}`).set('Authorization',`Bearer ${token}`);assert.equal(details.status,200);assert.equal(details.body.data.gatewayUrl,undefined);}
+    assert.equal((await api.get(`/api/dashboard/payments/${transactionId}`).set('Authorization',`Bearer ${outsiderToken}`)).status,404);
+    assert.equal((await api.get('/api/dashboard/payments').set('Authorization',`Bearer ${outsiderToken}`)).body.total,0);
+    assert.equal((await api.get('/api/dashboard/payments?dateFrom=2027-12-31&dateTo=2027-01-01').set('Authorization',`Bearer ${adminToken}`)).status,400);
+    const sandboxStats=await api.get('/api/dashboard/stats').set('Authorization',`Bearer ${customerToken}`);assert.equal(sandboxStats.body.data.sandboxMonthly.at(-1).revenue,40000);
     const doublePay=await api.post('/api/payments/checkout').set('Authorization',`Bearer ${customerToken}`).send({bookingId,phone:'01712345678'});assert.equal(doublePay.status,409);
     for(const [code,bank,state,expected] of [['1001','Failed','Failed','fail'],['1061','Cancel','Canceled','cancel']]){
       const booking2=await makeBooking();assert.equal(booking2.status,201);const id2=booking2.body.data._id;
       await api.patch(`/api/bookings/${id2}/status`).set('Authorization',`Bearer ${managerToken}`).send({status:'Confirmed'});
       providerCode=code;bankStatus=bank;transactionStatus=state;
       const init=await api.post('/api/payments/checkout').set('Authorization',`Bearer ${customerToken}`).send({bookingId:id2,phone:'01712345678'});assert.equal(init.status,201,JSON.stringify(init.body));
-      const returned=await api.get(`/api/payments/callback/result?order_id=${gatewayOrderId}`);assert.equal(returned.status,303);assert.match(returned.headers.location,new RegExp(`payment=${expected}`));
+      const returned=await api.get(`/api/payments/callback/result?order_id=${gatewayOrderId}`);assert.equal(returned.status,303);assert.match(returned.headers.location,new RegExp(`/payment/${expected==='fail'?'failed':'cancelled'}\\?transaction=`));
       const after=await db.collection('bookings').findOne({_id:new ObjectId(id2)});assert.equal(after.status,'Confirmed');assert.equal(after.paymentStatus,'Unpaid');
-      assert.equal((await db.collection('transactions').findOne({transactionId})).status,'Failed');
+      assert.equal((await db.collection('transactions').findOne({transactionId})).status,'Failed');const filtered=await api.get(`/api/dashboard/payments?status=${expected==='cancel'?'Cancelled':'Failed'}`).set('Authorization',`Bearer ${customerToken}`);assert.equal(filtered.body.total,1);assert.equal(filtered.body.data[0].status,expected==='cancel'?'Cancelled':'Failed');
       await db.collection('bookings').deleteOne({_id:new ObjectId(id2)});await db.collection('transactions').deleteOne({transactionId});await db.collection('notifications').deleteMany({bookingId:id2});
     }
     // If the browser return is lost, retry verifies the existing provider order, not a new checkout.
@@ -145,6 +151,12 @@ test('auth, catalog, ownership and booking invariants', async () => {
     await db.collection('transactions').insertMany(Array.from({length:25},(_,i)=>({transactionId:`history-${i}`,bookingId:new ObjectId().toString(),customerId,status:'Paid',amount:100,paidAt:new Date(Date.UTC(2020,i,1))})));
     const paged=await api.get('/api/dashboard/transactions?search=history-&sort=oldest&page=2&limit=10').set('Authorization',`Bearer ${customerToken}`);assert.equal(paged.status,200);assert.equal(paged.body.total,25);assert.equal(paged.body.data.length,10);assert.equal(paged.body.pages,3);assert.equal(paged.body.data[0].transactionId,'history-10');
     const scoped=await api.get('/api/dashboard/transactions?search=history-').set('Authorization',`Bearer ${outsiderToken}`);assert.equal(scoped.body.total,0);
+    const workspacePage=await api.get('/api/dashboard/payments?search=history-&sort=oldest&page=2&limit=10').set('Authorization',`Bearer ${customerToken}`);assert.equal(workspacePage.status,200);assert.equal(workspacePage.body.total,25);assert.equal(workspacePage.body.data.length,10);assert.equal(workspacePage.body.pages,3);
+    const unrelatedManager=await api.get('/api/dashboard/payments?search=history-').set('Authorization',`Bearer ${managerToken}`);assert.equal(unrelatedManager.body.total,0);
+    const allHistory=await api.get('/api/dashboard/payments?search=history-').set('Authorization',`Bearer ${adminToken}`);assert.equal(allHistory.body.total,25);
+    const escaped=await api.get('/api/dashboard/payments?search=%28').set('Authorization',`Bearer ${adminToken}`);assert.equal(escaped.status,200);
+    const dates=await api.get('/api/dashboard/payments?dateFrom=2000-01-01&dateTo=2000-12-31').set('Authorization',`Bearer ${adminToken}`);assert.equal(dates.body.total,0);
+
     const adminSort=await api.get('/api/dashboard/admin/bookings?sort=event-asc').set('Authorization',`Bearer ${adminToken}`);assert.equal(adminSort.status,200);
     const stats=await api.get('/api/dashboard/stats').set('Authorization',`Bearer ${customerToken}`);assert.equal(stats.status,200);assert.equal(stats.body.data.monthly.length,24);assert.equal(stats.body.data.monthly.some(x=>x._id==='2020-01'),false);assert.equal(stats.body.data.monthly.at(-1)._id,'2022-01');assert.equal(stats.body.data.monthly.some(x=>x._id===new Date().toISOString().slice(0,7)),false,'sandbox revenue must be excluded');assert.equal(stats.body.data.trends.bookings.current,1);assert.equal(stats.body.data.trends.bookings.previous,0);const outsiderStats=await api.get('/api/dashboard/stats').set('Authorization',`Bearer ${outsiderToken}`);assert.equal(outsiderStats.body.data.trends.bookings.current,0);
     const cancel=await api.patch(`/api/bookings/${bookingId}/status`).set('Authorization',`Bearer ${customerToken}`).send({status:'Cancelled'});assert.equal(cancel.status,409);

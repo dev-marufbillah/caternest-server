@@ -7,20 +7,21 @@ dashboard.get('/stats',async(req,res)=>{
  const now=new Date();const monthStart=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),1));const prevMonthStart=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()-1,1));const packageFilter={deleted:{$ne:true},...(p.role==='manager'?{managerId:p.id}:{})};
  // The previous implementation ran eleven separate collection operations. The
  // facets share the same role-scoped match and reduce database round trips.
- const [bookingRows,monthly,packageRows,userRows]=await Promise.all([
+ const [bookingRows,monthly,packageRows,userRows,sandboxMonthly]=await Promise.all([
   db.collection('bookings').aggregate([{$match:filter},{$facet:{
    statuses:[{$group:{_id:'$status',count:{$sum:1}}},{$sort:{count:-1}}],
    popular:[{$group:{_id:'$packageId',name:{$first:'$packageSnapshot.name'},count:{$sum:1}}},{$sort:{count:-1}},{$limit:8}],
-   awaiting:[{$match:{status:{$in:['Confirmed','Preparation','In Progress','Completed']},paymentStatus:{$ne:'Paid'}}},{$group:{_id:null,count:{$sum:1},amount:{$sum:'$total'}}}],
+   awaiting:[{$match:{status:{$in:['Confirmed','Preparation','In Progress','Completed']},paymentStatus:{$in:['Unpaid','Pending','Failed']}}},{$group:{_id:null,count:{$sum:1},amount:{$sum:'$total'}}}],
    current:[{$match:{createdAt:{$gte:monthStart,$lte:now}}},{$count:'count'}],
    previous:[{$match:{createdAt:{$gte:prevMonthStart,$lt:monthStart}}},{$count:'count'}],
   }}]).toArray(),
   db.collection('transactions').aggregate([{$match:{...filter,status:'Paid',environment:{$ne:'sandbox'}}},{$group:{_id:{$dateToString:{format:'%Y-%m',date:'$paidAt'}},revenue:{$sum:'$amount'}}},{$sort:{_id:-1}},{$limit:24},{$sort:{_id:1}}]).toArray(),
   db.collection('packages').aggregate([{$match:packageFilter},{$facet:{total:[{$count:'count'}],current:[{$match:{createdAt:{$gte:monthStart,$lte:now}}},{$count:'count'}],previous:[{$match:{createdAt:{$gte:prevMonthStart,$lt:monthStart}}},{$count:'count'}]}}]).toArray(),
   p.role==='admin'?db.collection('user').aggregate([{$match:{role:{$in:['customer','manager']}}},{$group:{_id:'$role',count:{$sum:1}}}]).toArray():Promise.resolve([]),
+  db.collection('transactions').aggregate([{$match:{...filter,status:'Paid',environment:'sandbox'}},{$group:{_id:{$dateToString:{format:'%Y-%m',date:'$paidAt'}},revenue:{$sum:'$amount'}}},{$sort:{_id:-1}},{$limit:24},{$sort:{_id:1}}]).toArray(),
  ]);
  const booking=bookingRows[0],pkg=packageRows[0];const roleCount=(role:string)=>userRows.find(row=>row._id===role)?.count||0;
- res.json({data:{statuses:booking?.statuses||[],popular:booking?.popular||[],monthly,awaiting:booking?.awaiting?.[0]||{count:0,amount:0},totalPackages:pkg?.total?.[0]?.count||0,customers:roleCount('customer'),managers:roleCount('manager'),trends:{bookings:{current:booking?.current?.[0]?.count||0,previous:booking?.previous?.[0]?.count||0},packages:{current:pkg?.current?.[0]?.count||0,previous:pkg?.previous?.[0]?.count||0}}}});
+ res.json({data:{statuses:booking?.statuses||[],popular:booking?.popular||[],monthly,sandboxMonthly,awaiting:booking?.awaiting?.[0]||{count:0,amount:0},totalPackages:pkg?.total?.[0]?.count||0,customers:roleCount('customer'),managers:roleCount('manager'),trends:{bookings:{current:booking?.current?.[0]?.count||0,previous:booking?.previous?.[0]?.count||0},packages:{current:pkg?.current?.[0]?.count||0,previous:pkg?.previous?.[0]?.count||0}}}});
 });
 dashboard.get('/admin/users',requireRole('admin'),async(req,res)=>{
  const query=z.object({search:z.string().max(100).optional(),role:z.enum(['customer','manager','admin']).optional(),active:z.enum(['active','inactive']).optional(),sort:z.enum(['name-asc','name-desc','newest']).default('name-asc'),page:z.coerce.number().int().min(1).default(1),limit:z.coerce.number().int().min(1).max(100).default(100)}).parse(req.query);
@@ -34,6 +35,37 @@ dashboard.get('/transactions',async(req,res)=>{
  if(q.status)filter.status=q.status;if(q.search){const safe=q.search.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');filter.$or=[{transactionId:{$regex:safe,$options:'i'}},{bookingId:{$regex:safe,$options:'i'}}]}
  const sort:Record<string,1|-1>=q.sort==='oldest'?{createdAt:1,_id:1}:q.sort==='amount-asc'?{amount:1,_id:1}:q.sort==='amount-desc'?{amount:-1,_id:-1}:{createdAt:-1,_id:-1};
  const collection=db.collection('transactions');const [data,total]=await Promise.all([collection.find(filter,{projection:{gatewayUrl:0,sessionKey:0,validationId:0}}).sort(sort).skip((q.page-1)*q.limit).limit(q.limit).toArray(),collection.countDocuments(filter)]);res.json({data,total,page:q.page,pages:Math.ceil(total/q.limit)});
+});
+// Payment workspaces use the same role scope as bookings and statistics. Sandbox
+// and real revenue remain separate; test payments are never reported as income.
+const paymentScope=(p:{role:string;id:string})=>p.role==='customer'?{customerId:p.id}:p.role==='manager'?{managerId:p.id}:{};
+const paymentPublic=(t:Record<string,any>,booking?:Record<string,any>,customer?:Record<string,any>)=>({transactionId:t.transactionId,bookingId:t.bookingId,amount:t.amount,currency:t.currency,status:t.status==='Failed'&&t.failureKind==='cancel'?'Cancelled':t.status,environment:t.environment||'production',demo:t.demo===true,createdAt:t.createdAt,paidAt:t.paidAt,packageName:booking?.packageSnapshot?.name||'Booking unavailable',bookingStatus:booking?.status||null,paymentStatus:booking?.paymentStatus||null,eventDate:booking?.eventDate||null,customerName:customer?.name||'Customer'});
+const dateField=(from?:string,to?:string)=>({...from?{$gte:new Date(`${from}T00:00:00.000Z`)}:{},...to?{$lt:new Date(new Date(`${to}T00:00:00.000Z`).getTime()+86400000)}:{}});
+dashboard.get('/payments',async(req,res)=>{
+ const q=z.object({status:z.enum(['Pending','Paid','Failed','Cancelled','Refunded']).optional(),search:z.string().trim().max(100).optional(),dateFrom:z.iso.date().optional(),dateTo:z.iso.date().optional(),sort:z.enum(['newest','oldest','amount-asc','amount-desc']).default('newest'),page:z.coerce.number().int().min(1).default(1),limit:z.coerce.number().int().min(1).max(50).default(20),awaitPage:z.coerce.number().int().min(1).default(1)}).parse(req.query);
+ if(q.dateFrom&&q.dateTo&&q.dateFrom>q.dateTo){res.status(400).json({error:{code:'INVALID_DATE_RANGE',message:'The start date must not be after the end date.'}});return}
+ const p=req.principal!,scope=paymentScope(p),filter:Record<string,unknown>={...scope};
+ if(q.status==='Cancelled')Object.assign(filter,{status:'Failed',failureKind:'cancel'});else if(q.status==='Failed')Object.assign(filter,{status:'Failed',failureKind:{$ne:'cancel'}});else if(q.status)filter.status=q.status;
+ if(q.dateFrom||q.dateTo)filter.createdAt=dateField(q.dateFrom,q.dateTo);
+ if(q.search){const safe=q.search.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),re={$regex:safe,$options:'i'};const bookings=await db.collection('bookings').find({...scope,'packageSnapshot.name':re},{projection:{_id:1}}).limit(1000).toArray();const names=p.role==='customer'?[]:await db.collection('user').find({name:re},{projection:{_id:1}}).limit(1000).toArray();filter.$or=[{transactionId:re},{bookingId:re},{bookingId:{$in:bookings.map(b=>String(b._id))}},...(names.length?[{customerId:{$in:names.map(u=>String(u._id))}}]:[])];}
+ const sort:Record<string,1|-1>=q.sort==='oldest'?{createdAt:1,_id:1}:q.sort==='amount-asc'?{amount:1,_id:1}:q.sort==='amount-desc'?{amount:-1,_id:-1}:{createdAt:-1,_id:-1};
+ const awaitingFilter={...scope,status:{$in:['Confirmed','Preparation','In Progress','Completed']},paymentStatus:{$in:['Unpaid','Pending','Failed']}};const now=new Date(),monthStart=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),1));
+ const [transactions,total,groups,awaiting,awaitTotal,awaitSummary]=await Promise.all([
+  db.collection('transactions').find(filter,{projection:{transactionId:1,bookingId:1,customerId:1,amount:1,currency:1,status:1,failureKind:1,environment:1,demo:1,createdAt:1,paidAt:1}}).sort(sort).skip((q.page-1)*q.limit).limit(q.limit).toArray(),db.collection('transactions').countDocuments(filter),
+  db.collection('transactions').aggregate([{$match:scope},{$group:{_id:{status:'$status',environment:'$environment'},count:{$sum:1},amount:{$sum:'$amount'},monthAmount:{$sum:{$cond:[{$and:[{$gte:['$paidAt',monthStart]},{$lte:['$paidAt',now]}]},'$amount',0]}}}}]).toArray(),
+  db.collection('bookings').find(awaitingFilter,{projection:{packageSnapshot:1,total:1,status:1,paymentStatus:1,eventDate:1}}).sort({createdAt:-1,_id:-1}).skip((q.awaitPage-1)*10).limit(10).toArray(),db.collection('bookings').countDocuments(awaitingFilter),db.collection('bookings').aggregate([{$match:awaitingFilter},{$group:{_id:null,count:{$sum:1},amount:{$sum:'$total'}}}]).toArray(),
+ ]);
+ const ids=transactions.map(t=>t.bookingId).filter((x):x is string=>typeof x==='string'&&ObjectId.isValid(x)).map(x=>new ObjectId(x)),userIds=transactions.map(t=>t.customerId).filter((x):x is string=>typeof x==='string'&&ObjectId.isValid(x)).map(x=>new ObjectId(x));
+ const [bookings,users]=await Promise.all([db.collection('bookings').find({_id:{$in:ids},...scope},{projection:{packageSnapshot:1,status:1,paymentStatus:1,eventDate:1}}).toArray(),p.role==='customer'?Promise.resolve([]):db.collection('user').find({_id:{$in:userIds}},{projection:{name:1}}).toArray()]);
+ const summary={paid:0,paidCount:0,monthPaid:0,sandboxPaid:0,sandboxPaidCount:0,sandboxMonthPaid:0,failed:0,pending:0,awaiting:awaitSummary[0]?.count||0,awaitingAmount:awaitSummary[0]?.amount||0};
+ for(const g of groups){if(g._id.status==='Paid'){if(g._id.environment==='sandbox'){summary.sandboxPaid+=g.amount;summary.sandboxPaidCount+=g.count;summary.sandboxMonthPaid+=g.monthAmount}else{summary.paid+=g.amount;summary.paidCount+=g.count;summary.monthPaid+=g.monthAmount}}else if(g._id.status==='Failed')summary.failed+=g.count;else if(g._id.status==='Pending')summary.pending+=g.count}
+ res.json({data:transactions.map(t=>paymentPublic(t,bookings.find(b=>String(b._id)===t.bookingId),users.find(u=>String(u._id)===t.customerId))),total,page:q.page,pages:Math.ceil(total/q.limit),summary,awaiting:awaiting.map(b=>({id:String(b._id),packageName:b.packageSnapshot?.name||'Package',amount:b.total,status:b.status,paymentStatus:b.paymentStatus,eventDate:b.eventDate})),awaitTotal,awaitPage:q.awaitPage,awaitPages:Math.ceil(awaitTotal/10)});
+});
+dashboard.get('/payments/:transactionId',async(req,res)=>{
+ const transactionId=z.string().min(1).max(100).regex(/^[A-Za-z0-9_-]+$/).parse(req.params.transactionId),p=req.principal!,scope=paymentScope(p);
+ const t=await db.collection('transactions').findOne({transactionId,...scope},{projection:{transactionId:1,bookingId:1,customerId:1,amount:1,currency:1,status:1,failureKind:1,environment:1,demo:1,createdAt:1,paidAt:1}});if(!t){res.status(404).json({error:{code:'NOT_FOUND',message:'Payment not found.'}});return}
+ const [booking,customer]=await Promise.all([ObjectId.isValid(t.bookingId)?db.collection('bookings').findOne({_id:new ObjectId(t.bookingId),...scope},{projection:{packageSnapshot:1,status:1,paymentStatus:1,eventDate:1}}):null,p.role!=='customer'&&ObjectId.isValid(t.customerId)?db.collection('user').findOne({_id:new ObjectId(t.customerId)},{projection:{name:1}}):null]);
+ res.json({data:paymentPublic(t,booking||undefined,customer||undefined)});
 });
 const validId=z.string().refine(ObjectId.isValid,'Invalid identifier');
 const optionalImage=z.union([z.url().max(2048),z.literal('')]);
