@@ -41,3 +41,35 @@ For a local client proxy listening at `http://localhost:3204`, use `CLIENT_ORIGI
 ### Sandbox configuration
 
 Set `PAYMENT_GATEWAY`, `SHURJOPAY_BASE_URL`, `SHURJOPAY_USERNAME`, `SHURJOPAY_PASSWORD`, and `SHURJOPAY_PREFIX` server-side, alongside the public HTTPS `PUBLIC_API_URL` and exact `CLIENT_ORIGIN`. The server accepts only the configured sandbox API and checkout hosts; credentials must never enter client code. The sandbox is for trial payments only: **no real money is transferred**. A sandbox Paid status is not evidence of real payment. The sandbox uses a shared public merchant account and must never be used for production funds. Provider verification is mandatory; unresolved attempts stay locked for manual review. Provider-side IPN configuration and end-to-end production credentials are not included.
+
+## Project, repositories and role-based API
+
+- Client: https://caternest-client.vercel.app
+- API health: https://caternest-server.vercel.app/api/health
+- Client repository: https://github.com/dev-marufbillah/caternest-client
+- Server repository: https://github.com/dev-marufbillah/caternest-server
+- GitHub visibility is controlled by the repository owner; the URLs may require access.
+
+Public endpoints serve the catalog, reviews and contact/assistant requests. Protected endpoints verify a Bearer JWT against the configured JWKS and retrieve the current user role from MongoDB. Customers can request their own bookings and pay eligible bookings; managers can administer their own packages and bookings; admins can manage users, categories and bookings. Payment list/detail endpoints scope customers and managers to their own records, and permit admins to see all. Payment and booking state changes are validated server-side. Automated tests exercise access control, validation, booking state transitions, provider verification, idempotency, payment filters and pagination.
+
+## Environment variable names
+
+Set the following server-side only. `.env.example` documents names and empty examples; never commit credentials:
+
+- `PORT`, `CLIENT_ORIGIN`, `MONGODB_URI`, `MONGODB_DATABASE`
+- `BETTER_AUTH_URL`, `AUTH_JWKS_URL`, `BETTER_AUTH_SECRET`
+- `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GEMINI_API_KEY`, `GEMINI_MODEL`
+- `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`, `SEED_MANAGER_ONE_EMAIL`, `SEED_MANAGER_ONE_PASSWORD`, `SEED_MANAGER_TWO_EMAIL`, `SEED_MANAGER_TWO_PASSWORD`
+- `PUBLIC_API_URL`, `PAYMENT_GATEWAY`, `SHURJOPAY_BASE_URL`, `SHURJOPAY_USERNAME`, `SHURJOPAY_PASSWORD`, `SHURJOPAY_PREFIX`
+
+`SEED_*` values are used by the explicit `npm run seed` command and do not reset an existing user’s password. Add the Google OAuth redirect URI and permitted origins in Google Cloud separately. The Gemini key is sent to Gemini only by the backend. The client proxy should use the exact origin configured for `CLIENT_ORIGIN`.
+
+## Local payment demo fixtures
+
+`npm run seed:payments:local` can create labelled Paid, Unpaid, Failed and Cancelled **simulated sandbox** examples for local UI testing. It requires `ALLOW_DEMO_PAYMENT_SEED=1`, `NODE_ENV` other than production, a localhost MongoDB URI, and `DEMO_CUSTOMER_ID`, `DEMO_MANAGER_ID` and `DEMO_PACKAGE_ID` corresponding to existing local test records; the package must belong to that manager. The script refuses remote MongoDB. Demo records are not provider-verified and must not be used as real financial records. Normal production seed does not inject fake payments.
+
+## Verification and limitations
+
+Run `npm run typecheck`, `npm run build` and `npm test`; the integration suite uses an ephemeral MongoDB instance. For a browser test, register a disposable customer, request a real test package, confirm as its manager, complete a sandbox checkout, advance through allowed statuses, then review. Remove only the precisely identified test booking, transaction, review, notifications, sessions and customer afterward; do not remove genuine accounts or seed catalog records. Interactive Google login and provider-originated IPN delivery require external authorization/configuration and must be tested separately. The in-memory limiter is per serverless instance; a shared limiter is required for dependable production rate limiting.
+
+Client media source URLs and licence information are maintained in the client README. No project credential belongs in either repository or its history; rotate any previously exposed value.
