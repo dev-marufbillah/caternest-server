@@ -2,6 +2,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { app } from '../src/app.js';
 import { connectDatabase } from '../src/db.js';
 
+// Preserve the exact request bytes for Stripe signature validation.
+export const config = { api: { bodyParser: false } };
+
 // Reuse a single connection/initialization promise across warm invocations.
 let ready: Promise<void> | undefined;
 export default async function handler(req: IncomingMessage, res: ServerResponse) {

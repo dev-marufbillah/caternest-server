@@ -38,9 +38,15 @@ For a local client proxy listening at `http://localhost:3204`, use `CLIENT_ORIGI
 
 `npx tsx src/scripts/seed-package-images.ts` fills an empty image array on existing, non-deleted seed packages only; it never replaces an existing photo. The client labels these as illustrative. When a manager edits the package image, the illustrative flag is cleared. The image source and license are listed in the client README.
 
-### Sandbox configuration
+### Stripe test configuration
 
-Set `PAYMENT_GATEWAY`, `SHURJOPAY_BASE_URL`, `SHURJOPAY_USERNAME`, `SHURJOPAY_PASSWORD`, and `SHURJOPAY_PREFIX` server-side, alongside the public HTTPS `PUBLIC_API_URL` and exact `CLIENT_ORIGIN`. The server accepts only the configured sandbox API and checkout hosts; credentials must never enter client code. The sandbox is for trial payments only: **no real money is transferred**. A sandbox Paid status is not evidence of real payment. The sandbox uses a shared public merchant account and must never be used for production funds. Provider verification is mandatory; unresolved attempts stay locked for manual review. Provider-side IPN configuration and end-to-end production credentials are not included.
+Set `STRIPE_SECRET_KEY` (restricted test key), `STRIPE_PUBLISHABLE_KEY`, optional `STRIPE_WEBHOOK_SECRET`, and the exact `CLIENT_ORIGIN` in the server environment. Never commit values. `CLIENT_ORIGIN` determines the Stripe Checkout return URLs. The restricted key needs Checkout Sessions write and PaymentIntents read. Stripe test mode, no real money: no test transaction is revenue.
+
+The server stores the booking amount in BDT and charges a fixed test conversion of **BDT 120 = USD 1**, rounded to the nearest US cent. Minimum checkout is USD 0.50. This is a deterministic test-only rate, not a real exchange quote. The original BDT amount remains visible. Use card `4242 4242 4242 4242` for success or `4000 0000 0000 0002` for a decline, with any future expiry and CVC.
+
+During migration, `PAYMENT_GATEWAY=stripe` selects Stripe; `PAYMENT_GATEWAY=shurjopay` and a redeploy restores the existing sandbox gateway. Keep the legacy environment values until in-flight attempts are reconciled and the migration is verified.
+
+The server retrieves the session from Stripe and verifies test mode, paid status, USD amount, booking and transaction metadata before marking Paid. Returning twice is idempotent. An open session is expired before a cancellation releases the booking. If the outcome is uncertain it stays locked for reconciliation, not a blind retry. Old records remain labelled legacy. Configure `STRIPE_WEBHOOK_SECRET` and a Stripe test webhook for `/api/payments/stripe/webhook` with `checkout.session.completed`; until configured, browser-return verification works but an absent return requires reconciliation.
 
 ## Project, repositories and role-based API
 
@@ -60,7 +66,7 @@ Set the following server-side only. `.env.example` documents names and empty exa
 - `BETTER_AUTH_URL`, `AUTH_JWKS_URL`, `BETTER_AUTH_SECRET`
 - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GEMINI_API_KEY`, `GEMINI_MODEL`
 - `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`, `SEED_MANAGER_ONE_EMAIL`, `SEED_MANAGER_ONE_PASSWORD`, `SEED_MANAGER_TWO_EMAIL`, `SEED_MANAGER_TWO_PASSWORD`
-- `PUBLIC_API_URL`, `PAYMENT_GATEWAY`, `SHURJOPAY_BASE_URL`, `SHURJOPAY_USERNAME`, `SHURJOPAY_PASSWORD`, `SHURJOPAY_PREFIX`
+- `PUBLIC_API_URL`, `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`, `STRIPE_WEBHOOK_SECRET`
 
 `SEED_*` values are used by the explicit `npm run seed` command and do not reset an existing user’s password. Add the Google OAuth redirect URI and permitted origins in Google Cloud separately. The Gemini key is sent to Gemini only by the backend. The client proxy should use the exact origin configured for `CLIENT_ORIGIN`.
 
@@ -70,6 +76,6 @@ Set the following server-side only. `.env.example` documents names and empty exa
 
 ## Verification and limitations
 
-Run `npm run typecheck`, `npm run build` and `npm test`; the integration suite uses an ephemeral MongoDB instance. For a browser test, register a disposable customer, request a real test package, confirm as its manager, complete a sandbox checkout, advance through allowed statuses, then review. Remove only the precisely identified test booking, transaction, review, notifications, sessions and customer afterward; do not remove genuine accounts or seed catalog records. Interactive Google login and provider-originated IPN delivery require external authorization/configuration and must be tested separately. The in-memory limiter is per serverless instance; a shared limiter is required for dependable production rate limiting.
+Run `npm run typecheck`, `npm run build` and `npm test`; the integration suite uses an ephemeral MongoDB instance. For a browser test, register a disposable customer, request a real test package, confirm as its manager, complete a sandbox checkout, advance through allowed statuses, then review. Remove only the precisely identified test booking, transaction, review, notifications, sessions and customer afterward; do not remove genuine accounts or seed catalog records. Interactive Google login and Stripe webhook delivery require external authorization/configuration and must be tested separately. The in-memory limiter is per serverless instance; a shared limiter is required for dependable production rate limiting.
 
 Client media source URLs and licence information are maintained in the client README. No project credential belongs in either repository or its history; rotate any previously exposed value.

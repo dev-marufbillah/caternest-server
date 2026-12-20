@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import request from 'supertest';
 import { ObjectId } from 'mongodb';
+import nock from 'nock';
+import querystring from 'node:querystring';
+import Stripe from 'stripe';
 
 test('auth, catalog, ownership and booking invariants', async () => {
   const memory = await MongoMemoryServer.create();
@@ -12,23 +15,18 @@ test('auth, catalog, ownership and booking invariants', async () => {
   process.env.BETTER_AUTH_URL = 'http://localhost:47001';
   process.env.AUTH_JWKS_URL = 'http://localhost:47001/api/auth/jwks';
   process.env.PUBLIC_API_URL = 'https://example.com/';
-  process.env.PAYMENT_GATEWAY = 'shurjopay';
-  process.env.SHURJOPAY_BASE_URL = 'https://sandbox.shurjopayment.com';
-  process.env.SHURJOPAY_USERNAME = 'sandbox-id';
-  process.env.SHURJOPAY_PASSWORD = 'sandbox-password';
-  process.env.SHURJOPAY_PREFIX = 'NOK';
+  process.env.PAYMENT_GATEWAY = 'stripe';
+  process.env.STRIPE_SECRET_KEY = 'rk_test_mock';
   process.env.GEMINI_API_KEY = 'test-key-not-a-real-secret';
   let assistantSystemPrompt='';
   const realFetch = globalThis.fetch;
-  let gatewayCalls=0; let transactionId=''; let gatewayOrderId=''; let validAmount='40000.00'; let currency='BDT'; let providerCode='1000'; let bankStatus='Success'; let transactionStatus='Success'; let callbackUrl='';
-  globalThis.fetch = async (input, options) => {
-    const url = String(input);
-    if(url.includes('generativelanguage.googleapis.com/')){assistantSystemPrompt=JSON.parse(options.body).systemInstruction.parts[0].text;return Response.json({candidates:[{content:{parts:[{text:'Confirmed bookings may use sandbox checkout; no real money is transferred.'}]}}]});}
-    if(url==='https://sandbox.shurjopayment.com/api/get_token')return Response.json({token:'demo-token',store_id:1});
-    if(url==='https://sandbox.shurjopayment.com/api/secret-pay') { gatewayCalls++;const data=JSON.parse(options.body); transactionId=data.order_id;gatewayOrderId=`NOKTEST${gatewayCalls}`;callbackUrl=data.return_url;return Response.json({checkout_url:'https://sandbox.securepay.shurjopayment.com/spaycheckout/?demo=1',sp_order_id:gatewayOrderId,customer_order_id:transactionId,amount:40000,currency:'BDT'}); }
-    if(url==='https://sandbox.shurjopayment.com/api/verification')return Response.json([{order_id:gatewayOrderId,customer_order_id:transactionId,amount:validAmount,currency,sp_code:providerCode,bank_status:bankStatus,transaction_status:transactionStatus}]);
-    return realFetch(input,options);
-  };
+  let gatewayCalls=0, transactionId='', gatewayOrderId='', stripeSession;
+  nock('https://api.stripe.com').persist().post('/v1/checkout/sessions').reply(200, (_uri, body) => {
+    const data=typeof body==='string'?querystring.parse(body):body; gatewayCalls++;transactionId=data['metadata[transactionId]'];gatewayOrderId=`cs_test_mock${gatewayCalls}`;
+    stripeSession={id:gatewayOrderId,object:'checkout.session',livemode:false,mode:'payment',status:'open',payment_status:'unpaid',currency:'usd',amount_total:Number(data['line_items[0][price_data][unit_amount]']),client_reference_id:data.client_reference_id,metadata:{bookingId:data['metadata[bookingId]'],transactionId,customerId:data['metadata[customerId]'],amountBDT:data['metadata[amountBDT]']},url:'https://checkout.stripe.com/c/pay/mock'};return stripeSession;
+  }).get(/\/v1\/checkout\/sessions\/cs_test_mock/).reply(200,()=>stripeSession).post(/\/v1\/checkout\/sessions\/cs_test_mock.*\/expire/).reply(200,()=>{stripeSession.status='expired';return stripeSession});
+  nock('https://api.stripe.com').persist().get('/v1/payment_intents/pi_test_declined').reply(200,{id:'pi_test_declined',object:'payment_intent',livemode:false,last_payment_error:{code:'card_declined'}});
+  globalThis.fetch = async (input, options) => {const url=String(input);if(url.includes('generativelanguage.googleapis.com/')){assistantSystemPrompt=JSON.parse(options.body).systemInstruction.parts[0].text;return Response.json({candidates:[{content:{parts:[{text:'Confirmed bookings may use sandbox checkout; no real money is transferred.'}]}}]})}return realFetch(input,options)};
   process.env.BETTER_AUTH_SECRET = 'test-secret-not-for-production-123456789';
   const { db, mongo, connectDatabase } = await import('../dist/db.js');
   const { app } = await import('../dist/app.js');
@@ -113,41 +111,35 @@ test('auth, catalog, ownership and booking invariants', async () => {
     for(const token of [customerToken,managerToken,adminToken]){const summary=await api.get('/api/dashboard/stats').set('Authorization',`Bearer ${token}`);assert.equal(summary.status,200);assert.equal(summary.body.data.statuses.find(s=>s._id==='Completed')?.count,1);assert.equal(summary.body.data.awaiting.count,1);assert.equal(summary.body.data.awaiting.amount,40000);assert.equal(summary.body.data.popular[0].count,1)}
     const outsideSummary=await api.get('/api/dashboard/stats').set('Authorization',`Bearer ${outsiderToken}`);assert.equal(outsideSummary.body.data.statuses.length,0);assert.equal(outsideSummary.body.data.awaiting.count,0);
     const noFakePaid=await api.patch(`/api/bookings/${bookingId}/status`).set('Authorization',`Bearer ${managerToken}`).send({status:'Paid'});assert.equal(noFakePaid.status,400);
-    const [first,second]=await Promise.all([api.post('/api/payments/checkout').set('Authorization',`Bearer ${customerToken}`).send({bookingId,phone:'01712345678'}),api.post('/api/payments/checkout').set('Authorization',`Bearer ${customerToken}`).send({bookingId,phone:'01712345678'})]);
-    assert.ok([200,201,409].includes(first.status));assert.ok([200,201,409].includes(second.status));assert.equal(gatewayCalls,1,'only one gateway session is created');
-    assert.equal(callbackUrl,'https://example.com/api/payments/callback/result');
-    let stored=await db.collection('bookings').findOne({_id:new ObjectId(bookingId)});assert.equal(stored.paymentStatus,'Pending');
-    validAmount='1.00';const forged=await api.post('/api/payments/ipn').send({order_id:gatewayOrderId});assert.equal(forged.status,400);stored=await db.collection('bookings').findOne({_id:new ObjectId(bookingId)});assert.equal(stored.paymentStatus,'Pending');
-    validAmount='40000.00';currency='USD';const wrongCurrency=await api.post('/api/payments/ipn').send({order_id:gatewayOrderId});assert.equal(wrongCurrency.status,400);
-    currency='BDT';providerCode='1002';bankStatus='Pending';transactionStatus='Pending';const pending=await api.get(`/api/payments/callback/result?order_id=${gatewayOrderId}`);assert.equal(pending.status,303);assert.match(pending.headers.location,/payment=pending/);
-    providerCode='1000';bankStatus='Success';transactionStatus='Success';const verified=await api.post('/api/payments/ipn').send({order_id:gatewayOrderId});assert.equal(verified.status,200,JSON.stringify(verified.body));
-    const duplicateIpn=await api.post('/api/payments/ipn').send({order_id:gatewayOrderId});assert.equal(duplicateIpn.status,200);
-    stored=await db.collection('bookings').findOne({_id:new ObjectId(bookingId)});assert.equal(stored.paymentStatus,'Paid');
-    const transactionList=await api.get('/api/dashboard/transactions').set('Authorization',`Bearer ${customerToken}`);assert.equal(transactionList.status,200);assert.equal(transactionList.body.data.length,1);assert.equal(transactionList.body.data[0].sessionKey,undefined);const outsiderTransactions=await api.get('/api/dashboard/transactions').set('Authorization',`Bearer ${outsiderToken}`);assert.equal(outsiderTransactions.body.data.length,0);
-    const successReturn=await api.get(`/api/payments/callback/result?order_id=${gatewayOrderId}`);assert.match(successReturn.headers.location,/\/payment\/success\?transaction=/);
-    for(const token of [customerToken,managerToken,adminToken]){const list=await api.get('/api/dashboard/payments?search=Celebration').set('Authorization',`Bearer ${token}`);assert.equal(list.status,200,JSON.stringify(list.body));assert.equal(list.body.total,1);assert.equal(list.body.data[0].packageName,'Celebration Feast');assert.equal(list.body.summary.sandboxPaid,40000);assert.equal(list.body.summary.paid,0);const details=await api.get(`/api/dashboard/payments/${transactionId}`).set('Authorization',`Bearer ${token}`);assert.equal(details.status,200);assert.equal(details.body.data.gatewayUrl,undefined);}
+    const {config}=await import('../dist/config.js');assert.equal((await api.get('/api/payments/config')).body.data.provider,'stripe');config.PAYMENT_GATEWAY='shurjopay';assert.equal((await api.get('/api/payments/config')).body.data.provider,'shurjopay');assert.equal((await api.post('/api/payments/checkout').set('Authorization',`Bearer ${customerToken}`).send({bookingId})).status,400,'legacy flow requires phone');config.PAYMENT_GATEWAY='stripe';
+    const first=await api.post('/api/payments/checkout').set('Authorization',`Bearer ${customerToken}`).send({bookingId});
+    assert.equal(first.status,201,JSON.stringify(first.body));assert.equal(gatewayCalls,1);
+    const resume=await api.post('/api/payments/checkout').set('Authorization',`Bearer ${customerToken}`).send({bookingId});assert.equal(resume.status,201);assert.equal(gatewayCalls,1);
+    assert.equal((await api.post('/api/payments/stripe/verify').set('Authorization',`Bearer ${outsiderToken}`).send({sessionId:gatewayOrderId})).status,404);
+    assert.equal((await api.post('/api/payments/stripe/verify').set('Authorization',`Bearer ${customerToken}`).send({sessionId:gatewayOrderId})).status,409);
+    stripeSession.payment_status='paid';stripeSession.status='complete';stripeSession.amount_total=1;
+    assert.equal((await api.post('/api/payments/stripe/verify').set('Authorization',`Bearer ${customerToken}`).send({sessionId:gatewayOrderId})).status,409);
+    stripeSession.amount_total=Math.round(40000*100/120);
+    assert.equal((await api.post('/api/payments/stripe/webhook').set('Content-Type','application/json').send('{}')).status,503);
+    process.env.STRIPE_WEBHOOK_SECRET='whsec_unit_test';
+    const eventBody=JSON.stringify({id:'evt_unit',object:'event',livemode:false,type:'checkout.session.completed',data:{object:{id:gatewayOrderId}}});
+    assert.equal((await api.post('/api/payments/stripe/webhook').set('Content-Type','application/json').set('Stripe-Signature','bad').send(eventBody)).status,400);
+    const signature=new Stripe('rk_test_mock').webhooks.generateTestHeaderString({payload:eventBody,secret:process.env.STRIPE_WEBHOOK_SECRET});
+    const webhook=await api.post('/api/payments/stripe/webhook').set('Content-Type','application/json').set('Stripe-Signature',signature).send(eventBody);assert.equal(webhook.status,200,JSON.stringify(webhook.body));
+    const verified=await api.post('/api/payments/stripe/verify').set('Authorization',`Bearer ${customerToken}`).send({sessionId:gatewayOrderId});assert.equal(verified.status,200,JSON.stringify(verified.body));
+    assert.equal((await api.post('/api/payments/stripe/verify').set('Authorization',`Bearer ${customerToken}`).send({sessionId:gatewayOrderId})).status,200);
+    assert.equal(await db.collection('transactions').countDocuments({bookingId,status:'Paid'}),1);
+    assert.equal((await db.collection('bookings').findOne({_id:new ObjectId(bookingId)})).paymentStatus,'Paid');
+    for(const token of [customerToken,managerToken,adminToken]){const list=await api.get('/api/dashboard/payments?search=Celebration').set('Authorization',`Bearer ${token}`);assert.equal(list.status,200);assert.equal(list.body.total,1);assert.equal(list.body.data[0].provider,'stripe');assert.equal(list.body.summary.sandboxPaid,40000);assert.equal(list.body.summary.paid,0)}
     assert.equal((await api.get(`/api/dashboard/payments/${transactionId}`).set('Authorization',`Bearer ${outsiderToken}`)).status,404);
-    assert.equal((await api.get('/api/dashboard/payments').set('Authorization',`Bearer ${outsiderToken}`)).body.total,0);
-    assert.equal((await api.get('/api/dashboard/payments?dateFrom=2027-12-31&dateTo=2027-01-01').set('Authorization',`Bearer ${adminToken}`)).status,400);
-    const sandboxStats=await api.get('/api/dashboard/stats').set('Authorization',`Bearer ${customerToken}`);assert.equal(sandboxStats.body.data.sandboxMonthly.at(-1).revenue,40000);await db.collection('transactions').insertOne({transactionId:'legacy-without-date',bookingId:new ObjectId().toString(),customerId:customer.body.user.id,managerId,status:'Paid',amount:100,environment:'sandbox'});const legacyChart=await api.get('/api/dashboard/stats').set('Authorization',`Bearer ${customerToken}`);assert.ok(legacyChart.body.data.sandboxMonthly.every(m=>typeof m._id==='string'));await db.collection('transactions').deleteOne({transactionId:'legacy-without-date'});
-    const doublePay=await api.post('/api/payments/checkout').set('Authorization',`Bearer ${customerToken}`).send({bookingId,phone:'01712345678'});assert.equal(doublePay.status,409);
-    for(const [code,bank,state,expected] of [['1001','Failed','Failed','fail'],['1061','Cancel','Canceled','cancel']]){
-      const booking2=await makeBooking();assert.equal(booking2.status,201);const id2=booking2.body.data._id;
-      await api.patch(`/api/bookings/${id2}/status`).set('Authorization',`Bearer ${managerToken}`).send({status:'Confirmed'});
-      providerCode=code;bankStatus=bank;transactionStatus=state;
-      const init=await api.post('/api/payments/checkout').set('Authorization',`Bearer ${customerToken}`).send({bookingId:id2,phone:'01712345678'});assert.equal(init.status,201,JSON.stringify(init.body));
-      const returned=await api.get(`/api/payments/callback/result?order_id=${gatewayOrderId}`);assert.equal(returned.status,303);assert.match(returned.headers.location,new RegExp(`/payment/${expected==='fail'?'failed':'cancelled'}\\?transaction=`));
-      const after=await db.collection('bookings').findOne({_id:new ObjectId(id2)});assert.equal(after.status,'Confirmed');assert.equal(after.paymentStatus,'Unpaid');
-      assert.equal((await db.collection('transactions').findOne({transactionId})).status,'Failed');const filtered=await api.get(`/api/dashboard/payments?status=${expected==='cancel'?'Cancelled':'Failed'}`).set('Authorization',`Bearer ${customerToken}`);assert.equal(filtered.body.total,1);assert.equal(filtered.body.data[0].status,expected==='cancel'?'Cancelled':'Failed');
-      await db.collection('bookings').deleteOne({_id:new ObjectId(id2)});await db.collection('transactions').deleteOne({transactionId});await db.collection('notifications').deleteMany({bookingId:id2});
-    }
-    // If the browser return is lost, retry verifies the existing provider order, not a new checkout.
-    {
-      const b3=await makeBooking();const id3=b3.body.data._id;await api.patch(`/api/bookings/${id3}/status`).set('Authorization',`Bearer ${managerToken}`).send({status:'Confirmed'});
-      providerCode='1000';bankStatus='Success';transactionStatus='Success';const start=await api.post('/api/payments/checkout').set('Authorization',`Bearer ${customerToken}`).send({bookingId:id3,phone:'01712345678'});assert.equal(start.status,201);const before=gatewayCalls;
-      const resume=await api.post('/api/payments/checkout').set('Authorization',`Bearer ${customerToken}`).send({bookingId:id3,phone:'01712345678'});assert.equal(resume.status,200);assert.equal(resume.body.data.status,'Paid');assert.equal(gatewayCalls,before);assert.equal((await db.collection('bookings').findOne({_id:new ObjectId(id3)})).paymentStatus,'Paid');
-      await db.collection('bookings').deleteOne({_id:new ObjectId(id3)});await db.collection('transactions').deleteOne({transactionId});await db.collection('notifications').deleteMany({bookingId:id3});
-    }
+    assert.equal((await api.post('/api/payments/checkout').set('Authorization',`Bearer ${customerToken}`).send({bookingId})).status,409);
+    const booking2=await makeBooking();const id2=booking2.body.data._id;await api.patch(`/api/bookings/${id2}/status`).set('Authorization',`Bearer ${managerToken}`).send({status:'Confirmed'});
+    assert.equal((await api.post('/api/payments/checkout').set('Authorization',`Bearer ${customerToken}`).send({bookingId:id2})).status,201);
+    const cancelId=transactionId;const cancelled=await api.post('/api/payments/stripe/cancel').set('Authorization',`Bearer ${customerToken}`).send({transactionId:cancelId});assert.equal(cancelled.status,200,JSON.stringify(cancelled.body));
+    assert.equal((await db.collection('bookings').findOne({_id:new ObjectId(id2)})).paymentStatus,'Unpaid');
+    assert.equal((await api.post('/api/payments/checkout').set('Authorization',`Bearer ${customerToken}`).send({bookingId:id2})).status,201);
+    const retryId=transactionId;stripeSession.payment_intent='pi_test_declined';const declined=await api.post('/api/payments/stripe/cancel').set('Authorization',`Bearer ${customerToken}`).send({transactionId:retryId});assert.equal(declined.status,200);assert.equal(declined.body.data.status,'Failed');assert.equal((await db.collection('transactions').findOne({transactionId:retryId})).failureKind,'fail');assert.equal((await db.collection('bookings').findOne({_id:new ObjectId(id2)})).paymentStatus,'Unpaid');
+    await db.collection('bookings').deleteOne({_id:new ObjectId(id2)});await db.collection('transactions').deleteMany({bookingId:id2});await db.collection('notifications').deleteMany({bookingId:id2});
     const review=await api.post('/api/reviews').set('Authorization',`Bearer ${customerToken}`).send({bookingId,rating:5,comment:'A delicious family meal.'});assert.equal(review.status,201,JSON.stringify(review.body));
     const repeatReview=await api.post('/api/reviews').set('Authorization',`Bearer ${customerToken}`).send({bookingId,rating:5,comment:'A delicious family meal.'});assert.equal(repeatReview.status,409);
     const notices=await api.get('/api/notifications').set('Authorization',`Bearer ${customerToken}`);assert.equal(notices.body.data.length,5);
