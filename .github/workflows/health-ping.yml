@@ -1,0 +1,17 @@
+name: API health check
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check the public health endpoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --retry 2 --retry-delay 3 --connect-timeout 10 --max-time 25 https://caternest-server.vercel.app/api/health |
+            python3 -c 'import json,sys; data=json.load(sys.stdin); assert data.get("ok") is True and data.get("service") == "CaterNest API", "Unexpected health response"; print("CaterNest API health check passed")'
