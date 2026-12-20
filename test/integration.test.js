@@ -17,10 +17,13 @@ test('auth, catalog, ownership and booking invariants', async () => {
   process.env.SHURJOPAY_USERNAME = 'sandbox-id';
   process.env.SHURJOPAY_PASSWORD = 'sandbox-password';
   process.env.SHURJOPAY_PREFIX = 'NOK';
+  process.env.GEMINI_API_KEY = 'test-key-not-a-real-secret';
+  let assistantSystemPrompt='';
   const realFetch = globalThis.fetch;
   let gatewayCalls=0; let transactionId=''; let gatewayOrderId=''; let validAmount='40000.00'; let currency='BDT'; let providerCode='1000'; let bankStatus='Success'; let transactionStatus='Success'; let callbackUrl='';
   globalThis.fetch = async (input, options) => {
     const url = String(input);
+    if(url.includes('generativelanguage.googleapis.com/')){assistantSystemPrompt=JSON.parse(options.body).systemInstruction.parts[0].text;return Response.json({candidates:[{content:{parts:[{text:'Confirmed bookings may use sandbox checkout; no real money is transferred.'}]}}]});}
     if(url==='https://sandbox.shurjopayment.com/api/get_token')return Response.json({token:'demo-token',store_id:1});
     if(url==='https://sandbox.shurjopayment.com/api/secret-pay') { gatewayCalls++;const data=JSON.parse(options.body); transactionId=data.order_id;gatewayOrderId=`NOKTEST${gatewayCalls}`;callbackUrl=data.return_url;return Response.json({checkout_url:'https://sandbox.securepay.shurjopayment.com/spaycheckout/?demo=1',sp_order_id:gatewayOrderId,customer_order_id:transactionId,amount:40000,currency:'BDT'}); }
     if(url==='https://sandbox.shurjopayment.com/api/verification')return Response.json([{order_id:gatewayOrderId,customer_order_id:transactionId,amount:validAmount,currency,sp_code:providerCode,bank_status:bankStatus,transaction_status:transactionStatus}]);
@@ -49,6 +52,7 @@ test('auth, catalog, ownership and booking invariants', async () => {
     const admin=await signup('admin@example.com','admin');
     await db.collection('user').updateOne({_id:new ObjectId(admin.body.user.id)},{$set:{role:'admin'}});
     const adminToken=(await api.get('/api/auth/token').set('Cookie',admin.headers['set-cookie'])).body.token;
+    const assistant=await api.post('/api/assistant').send({message:'When can I pay?',history:[]});assert.equal(assistant.status,200);assert.match(assistantSystemPrompt,/Once confirmed/);assert.match(assistantSystemPrompt,/no real money is transferred/);assert.doesNotMatch(assistantSystemPrompt,/paid only after the event is completed/);
     const msg={name:'Test Person',email:'test@example.com',phone:'',subject:'Feedback',message:'This is a test message.'};
     assert.equal((await api.post('/api/contact').send({...msg,email:'bad'})).status,400);
     assert.equal((await api.post('/api/contact').send({...msg,website:'spam'})).status,202);
