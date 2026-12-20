@@ -76,6 +76,15 @@ test('auth, catalog, ownership and booking invariants', async () => {
     const list=await api.get('/api/packages?search=Celebration&category=Birthday&minPrice=400&sort=price-asc');
     assert.equal(list.body.total,1);
     const makeBooking=()=>api.post('/api/bookings').set('Authorization',`Bearer ${customerToken}`).send({packageId:String(pkg.body.data._id),eventType:'Birthday',eventDate:new Date(Date.now()+86400000).toISOString(),location:'Dhaka',guestCount:80,total:1});
+    // Role is loaded from the database, not trusted from the JWT claim.
+    const bookingBody={packageId:String(pkg.body.data._id),eventType:'Birthday',eventDate:new Date(Date.now()+86400000).toISOString(),location:'Dhaka',guestCount:80};
+    assert.equal((await api.post('/api/bookings').send(bookingBody)).status,401);
+    for(const roleToken of [managerToken,adminToken]){const deniedBooking=await api.post('/api/bookings').set('Authorization',`Bearer ${roleToken}`).send(bookingBody);assert.equal(deniedBooking.status,403);assert.equal(deniedBooking.body.error.code,'ONLY_CUSTOMERS');assert.match(deniedBooking.body.error.message,/Only customers can book/)}
+    await db.collection('user').updateOne({_id:new ObjectId(customer.body.user.id)},{$set:{role:'manager'}});
+    assert.equal((await api.post('/api/bookings').set('Authorization',`Bearer ${customerToken}`).send(bookingBody)).status,403,'database role overrides a customer claim');
+    await db.collection('user').updateOne({_id:new ObjectId(customer.body.user.id)},{$unset:{role:''}});
+    const roleless=await api.post('/api/bookings').set('Authorization',`Bearer ${customerToken}`).send(bookingBody);assert.equal(roleless.status,201,'a valid user with no stored role defaults to customer');await db.collection('bookings').deleteOne({_id:new ObjectId(roleless.body.data._id)});
+    await db.collection('user').updateOne({_id:new ObjectId(customer.body.user.id)},{$set:{role:'customer'}});
     const booking=await makeBooking(); assert.equal(booking.status,201,JSON.stringify(booking.body)); assert.equal(booking.body.data.total,40000);
     const bookingId=booking.body.data._id;
     const shortReport=await api.post(`/api/bookings/${bookingId}/report`).set('Authorization',`Bearer ${customerToken}`).send({message:'short'});assert.equal(shortReport.status,400);
