@@ -125,7 +125,7 @@ test('auth, catalog, ownership and booking invariants', async () => {
     assert.equal((await api.get(`/api/dashboard/payments/${transactionId}`).set('Authorization',`Bearer ${outsiderToken}`)).status,404);
     assert.equal((await api.get('/api/dashboard/payments').set('Authorization',`Bearer ${outsiderToken}`)).body.total,0);
     assert.equal((await api.get('/api/dashboard/payments?dateFrom=2027-12-31&dateTo=2027-01-01').set('Authorization',`Bearer ${adminToken}`)).status,400);
-    const sandboxStats=await api.get('/api/dashboard/stats').set('Authorization',`Bearer ${customerToken}`);assert.equal(sandboxStats.body.data.sandboxMonthly.at(-1).revenue,40000);
+    const sandboxStats=await api.get('/api/dashboard/stats').set('Authorization',`Bearer ${customerToken}`);assert.equal(sandboxStats.body.data.sandboxMonthly.at(-1).revenue,40000);await db.collection('transactions').insertOne({transactionId:'legacy-without-date',bookingId:new ObjectId().toString(),customerId:customer.body.user.id,managerId,status:'Paid',amount:100,environment:'sandbox'});const legacyChart=await api.get('/api/dashboard/stats').set('Authorization',`Bearer ${customerToken}`);assert.ok(legacyChart.body.data.sandboxMonthly.every(m=>typeof m._id==='string'));await db.collection('transactions').deleteOne({transactionId:'legacy-without-date'});
     const doublePay=await api.post('/api/payments/checkout').set('Authorization',`Bearer ${customerToken}`).send({bookingId,phone:'01712345678'});assert.equal(doublePay.status,409);
     for(const [code,bank,state,expected] of [['1001','Failed','Failed','fail'],['1061','Cancel','Canceled','cancel']]){
       const booking2=await makeBooking();assert.equal(booking2.status,201);const id2=booking2.body.data._id;

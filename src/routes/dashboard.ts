@@ -15,10 +15,10 @@ dashboard.get('/stats',async(req,res)=>{
    current:[{$match:{createdAt:{$gte:monthStart,$lte:now}}},{$count:'count'}],
    previous:[{$match:{createdAt:{$gte:prevMonthStart,$lt:monthStart}}},{$count:'count'}],
   }}]).toArray(),
-  db.collection('transactions').aggregate([{$match:{...filter,status:'Paid',environment:{$ne:'sandbox'}}},{$group:{_id:{$dateToString:{format:'%Y-%m',date:'$paidAt'}},revenue:{$sum:'$amount'}}},{$sort:{_id:-1}},{$limit:24},{$sort:{_id:1}}]).toArray(),
+  db.collection('transactions').aggregate([{$match:{...filter,status:'Paid',environment:{$ne:'sandbox'},paidAt:{$type:'date'}}},{$group:{_id:{$dateToString:{format:'%Y-%m',date:'$paidAt'}},revenue:{$sum:'$amount'}}},{$sort:{_id:-1}},{$limit:24},{$sort:{_id:1}}]).toArray(),
   db.collection('packages').aggregate([{$match:packageFilter},{$facet:{total:[{$count:'count'}],current:[{$match:{createdAt:{$gte:monthStart,$lte:now}}},{$count:'count'}],previous:[{$match:{createdAt:{$gte:prevMonthStart,$lt:monthStart}}},{$count:'count'}]}}]).toArray(),
   p.role==='admin'?db.collection('user').aggregate([{$match:{role:{$in:['customer','manager']}}},{$group:{_id:'$role',count:{$sum:1}}}]).toArray():Promise.resolve([]),
-  db.collection('transactions').aggregate([{$match:{...filter,status:'Paid',environment:'sandbox'}},{$group:{_id:{$dateToString:{format:'%Y-%m',date:'$paidAt'}},revenue:{$sum:'$amount'}}},{$sort:{_id:-1}},{$limit:24},{$sort:{_id:1}}]).toArray(),
+  db.collection('transactions').aggregate([{$match:{...filter,status:'Paid',environment:'sandbox',paidAt:{$type:'date'}}},{$group:{_id:{$dateToString:{format:'%Y-%m',date:'$paidAt'}},revenue:{$sum:'$amount'}}},{$sort:{_id:-1}},{$limit:24},{$sort:{_id:1}}]).toArray(),
  ]);
  const booking=bookingRows[0],pkg=packageRows[0];const roleCount=(role:string)=>userRows.find(row=>row._id===role)?.count||0;
  res.json({data:{statuses:booking?.statuses||[],popular:booking?.popular||[],monthly,sandboxMonthly,awaiting:booking?.awaiting?.[0]||{count:0,amount:0},totalPackages:pkg?.total?.[0]?.count||0,customers:roleCount('customer'),managers:roleCount('manager'),trends:{bookings:{current:booking?.current?.[0]?.count||0,previous:booking?.previous?.[0]?.count||0},packages:{current:pkg?.current?.[0]?.count||0,previous:pkg?.previous?.[0]?.count||0}}}});
