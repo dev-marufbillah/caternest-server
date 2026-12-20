@@ -74,9 +74,10 @@ payments.post('/stripe/cancel',verifyJWT,requireRole('customer'),async(req,res)=
   if(s.status==='open') {try{s=await stripeClient().checkout.sessions.expire(s.id)}catch{s=await stripeClient().checkout.sessions.retrieve(s.id)}}
   if(s.payment_status==='paid'){await recordPaid(s);res.status(409).json(conflict('This payment was completed. Check your payments.'));return}
   if(s.status!=='expired'){res.status(409).json(conflict('Payment is still being checked.'));return}
-  const result=await db.collection('transactions').updateOne({transactionId,status:{$in:['Pending','Failed']}},{$set:{status:'Failed',failureKind,updatedAt:new Date()}});
-  if(result.matchedCount)await db.collection('bookings').updateOne({_id:new ObjectId(t.bookingId),paymentTransactionId:transactionId,paymentStatus:'Pending'},{$set:{paymentStatus:'Unpaid',updatedAt:new Date()},$unset:{paymentTransactionId:''}});
-  res.json({data:{transactionId,status:failureKind==='fail'?'Failed':'Cancelled'}});
+  const result=await db.collection('transactions').findOneAndUpdate({transactionId,status:{$in:['Pending','Failed']}},[{$set:{status:'Failed',failureKind:{$cond:[{$or:[{$eq:['$failureKind','fail']},{$literal:failureKind==='fail'}]},'fail','cancel']},updatedAt:new Date()}}],{returnDocument:'after'});
+  if(!result){res.status(409).json(conflict('This payment is already being reconciled.'));return}
+  await db.collection('bookings').updateOne({_id:new ObjectId(t.bookingId),paymentTransactionId:transactionId,paymentStatus:'Pending'},{$set:{paymentStatus:'Unpaid',updatedAt:new Date()},$unset:{paymentTransactionId:''}});
+  res.json({data:{transactionId,status:result.failureKind==='fail'?'Failed':'Cancelled'}});
  }catch{res.status(503).json(conflict('Could not confirm cancellation. Please retry.'))}
 });
 
