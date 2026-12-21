@@ -80,4 +80,4 @@ Client media source URLs and licence information are maintained in the client RE
 
 ## Code and dependency licences
 
-The package metadata declares ISC for this project, but this repository does not currently contain a project licence file; the repository owner should confirm the intended licence and supply the appropriate text. The Stripe Node SDK and Nock are MIT-licensed according to their package metadata. Dependencies retain their own licences, and use of Stripe services is also subject to Stripe’s terms. Media and font credits are documented in the client repository.
+Project code is licensed under the MIT License; see `LICENSE`. Third-party dependencies and services remain subject to their own licences and terms. The Stripe Node SDK and Nock are MIT-licensed according to their package metadata. Dependencies retain their own licences, and use of Stripe services is also subject to Stripe’s terms. Media and font credits are documented in the client repository.
