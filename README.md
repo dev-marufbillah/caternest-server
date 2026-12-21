@@ -12,13 +12,13 @@ To seed test data, set the six `SEED_*` account variables in `.env`, then run `n
 
 ## Current security boundary
 
-Role changes are admin-only; JWT verification uses Better Auth JWKS and loads the current role from the database. Booking totals and state transitions are enforced server-side. Reviews require a paid completed booking. Sandbox checkout is available once a booking is confirmed; it is **sandbox, no real money is transferred**. The API verifies provider status, merchant order, amount and currency before updating payment state. Uncertain payments remain locked for manual reconciliation. Sandbox transactions are excluded from real revenue aggregates.
+Role changes are admin-only; JWT verification uses Better Auth JWKS and loads the current role from the database. Booking totals and state transitions are enforced server-side. Reviews require a paid completed booking. Sandbox checkout is available once a booking is confirmed; it is **sandbox, no real money is transferred**. The API retrieves the Stripe Checkout Session and verifies paid status, booking and transaction identifiers, USD amount and currency before updating payment state. Uncertain payments remain locked for manual reconciliation. Sandbox transactions are excluded from real revenue aggregates.
 
-IPN endpoint `/api/payments/ipn` independently verifies the order with the provider; actual delivery requires provider-side configuration and has not been established for the shared sandbox account. If the browser return is missed, the transaction can remain pending until reconciled; do not clear the lock without checking the provider. This is not a real-money payment integration.
+The Stripe webhook endpoint `/api/payments/stripe/webhook` verifies the Stripe signature and independently retrieves the session; it returns 503 until `STRIPE_WEBHOOK_SECRET` is configured. Provider-originated webhook delivery has not been verified. If the browser return is missed, the transaction can remain pending until reconciled; do not clear the lock without checking the provider. This is not a real-money payment integration.
 
 ## Serverless deployment
 
-`api/index.ts` and `vercel.json` provide an alternative Node serverless entry point. Set the database, auth, trusted origin, Google and Gemini environment variables on the deployment before use. A public callback URL and sandbox gateway credentials are still required to test payment. The in-process rate limiter is per instance, not a shared production abuse-control solution.
+`api/index.ts` and `vercel.json` provide an alternative Node serverless entry point. Set the database, auth, trusted origin, Google and Gemini environment variables on the deployment before use. Set the Stripe test key and exact client origin to test hosted Checkout; configure the optional webhook secret to receive signed webhook events. The in-process rate limiter is per instance, not a shared production abuse-control solution.
 
 ### Occasion category defaults
 
@@ -26,11 +26,11 @@ IPN endpoint `/api/payments/ipn` independently verifies the order with the provi
 
 ## OAuth and deployment configuration
 
-Google Cloud OAuth must use the deployed callback `https://caternest-client.vercel.app/api/auth/callback/google` when Better Auth is reached through the client proxy. Local development requires its own authorized JavaScript origin and callback matching the actual local Better Auth base URL; a localhost callback must not be assumed authorized. Never commit OAuth secrets. `CLIENT_ORIGIN` must exactly match the deployed client origin; configure `BETTER_AUTH_URL`, `AUTH_JWKS_URL` and `PUBLIC_API_URL` for the selected deployment, then verify cookies and callbacks. The current API uses Vercel serverless, not Render. The `.github/workflows/health-ping.yml` GitHub Actions job checks `/api/health` every 15 minutes and can be run manually. GitHub schedules can be delayed or disabled; the check does not guarantee uptime or eliminate Vercel cold starts. Configure independent alerting if uptime matters.
+Google Cloud OAuth must use the deployed callback `https://caternest-client.vercel.app/api/auth/callback/google` when Better Auth is reached through the client proxy. Local development requires its own authorized JavaScript origin and callback matching the actual local Better Auth base URL; a localhost callback must not be assumed authorized. Never commit OAuth secrets. `CLIENT_ORIGIN` must exactly match the deployed client origin; configure `BETTER_AUTH_URL` and `AUTH_JWKS_URL` for the selected deployment, then verify cookies and callbacks. The current API uses Vercel serverless, not Render. The `.github/workflows/health-ping.yml` GitHub Actions job checks `/api/health` every 15 minutes and can be run manually. GitHub schedules can be delayed or disabled; the check does not guarantee uptime or eliminate Vercel cold starts. Configure independent alerting if uptime matters.
 
 ## Dependencies and demo account
 
-Runtime packages include Express, MongoDB driver, Better Auth, Zod, CORS, Helmet, express-rate-limit, JOSE and dotenv. TypeScript, tsx, Supertest and mongodb-memory-server are development/test tools; see `package.json` for versions. Seed-admin credentials are in the ignored environment variables `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD`; never publish passwords in this README. Seed packages have menu items and explicitly labeled illustrative photos; sample bookings and reviews are not generated. Image/video credits for the client are documented in the client README.
+Runtime packages include Express, MongoDB driver, Better Auth, Zod, CORS, Helmet, express-rate-limit, JOSE, dotenv and the Stripe Node SDK. TypeScript, tsx, Nock, Supertest and mongodb-memory-server are development/test tools; see `package.json` for versions. Seed-admin credentials are in the ignored environment variables `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD`; never publish passwords in this README. Seed packages have menu items and explicitly labeled illustrative photos; sample bookings and reviews are not generated. Image/video credits for the client are documented in the client README.
 
 For a local client proxy listening at `http://localhost:3204`, use `CLIENT_ORIGIN=http://localhost:3204`, `BETTER_AUTH_URL=http://localhost:3204`, and `AUTH_JWKS_URL=http://localhost:3204/api/auth/jwks` in the local server environment; use the port actually running the client. Register `http://localhost:3204/api/auth/callback/google` as an authorized redirect URI for that development OAuth client. The redirect is generated correctly with this configuration, but a complete Google sign-in still requires Google Console authorization and a user to authenticate.
 
@@ -64,7 +64,7 @@ Set the following server-side only. `.env.example` documents names and empty exa
 - `BETTER_AUTH_URL`, `AUTH_JWKS_URL`, `BETTER_AUTH_SECRET`
 - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GEMINI_API_KEY`, `GEMINI_MODEL`
 - `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`, `SEED_MANAGER_ONE_EMAIL`, `SEED_MANAGER_ONE_PASSWORD`, `SEED_MANAGER_TWO_EMAIL`, `SEED_MANAGER_TWO_PASSWORD`
-- `PUBLIC_API_URL`, `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`, `STRIPE_WEBHOOK_SECRET`
+- `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`, `STRIPE_WEBHOOK_SECRET`
 
 `SEED_*` values are used by the explicit `npm run seed` command and do not reset an existing user’s password. Add the Google OAuth redirect URI and permitted origins in Google Cloud separately. The Gemini key is sent to Gemini only by the backend. The client proxy should use the exact origin configured for `CLIENT_ORIGIN`.
 
@@ -77,3 +77,7 @@ Set the following server-side only. `.env.example` documents names and empty exa
 Run `npm run typecheck`, `npm run build` and `npm test`; the integration suite uses an ephemeral MongoDB instance. For a browser test, register a disposable customer, request a real test package, confirm as its manager, complete a sandbox checkout, advance through allowed statuses, then review. Remove only the precisely identified test booking, transaction, review, notifications, sessions and customer afterward; do not remove genuine accounts or seed catalog records. Interactive Google login and Stripe webhook delivery require external authorization/configuration and must be tested separately. The in-memory limiter is per serverless instance; a shared limiter is required for dependable production rate limiting.
 
 Client media source URLs and licence information are maintained in the client README. No project credential belongs in either repository or its history; rotate any previously exposed value.
+
+## Code and dependency licences
+
+The package metadata declares ISC for this project, but this repository does not currently contain a project licence file; the repository owner should confirm the intended licence and supply the appropriate text. The Stripe Node SDK and Nock are MIT-licensed according to their package metadata. Dependencies retain their own licences, and use of Stripe services is also subject to Stripe’s terms. Media and font credits are documented in the client repository.
