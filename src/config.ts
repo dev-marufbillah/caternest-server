@@ -8,7 +8,6 @@ const schema = z.object({
   BETTER_AUTH_URL: z.string().url().default('http://localhost:4000'),
   AUTH_JWKS_URL: z.string().url().optional().or(z.literal('')),
   BETTER_AUTH_SECRET: z.string().min(32),
-  PUBLIC_API_URL: z.string().url().optional().or(z.literal('')),
   STRIPE_SECRET_KEY: z.string().optional(),
   STRIPE_PUBLISHABLE_KEY: z.string().optional(),
   STRIPE_WEBHOOK_SECRET: z.string().optional(),

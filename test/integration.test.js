@@ -14,7 +14,6 @@ test('auth, catalog, ownership and booking invariants', async () => {
   process.env.CLIENT_ORIGIN = 'http://localhost:3000';
   process.env.BETTER_AUTH_URL = 'http://localhost:47001';
   process.env.AUTH_JWKS_URL = 'http://localhost:47001/api/auth/jwks';
-  process.env.PUBLIC_API_URL = 'https://example.com/';
   process.env.STRIPE_SECRET_KEY = 'rk_test_mock';
   process.env.GEMINI_API_KEY = 'test-key-not-a-real-secret';
   let assistantSystemPrompt='';
